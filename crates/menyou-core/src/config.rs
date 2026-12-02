@@ -1,24 +1,28 @@
 //! The config file (`%USERPROFILE%\.config\menyou\config.yaml`).
 //!
 //! Every key is documented in `docs/CONFIG.md`. A new key goes into these
-//! types, the settings app and that doc in the same pull request.
+//! types, the settings app and that doc in the same pull request. The doc
+//! comments here become the descriptions in the generated JSON Schema.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// The whole config file. Missing keys take their defaults.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+/// The MenYou config file. Missing keys take their defaults.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    /// The bar on each monitor.
     pub bar: Bar,
 }
 
 /// The bar on each monitor.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Bar {
     /// Screen edge the bar sits on.
     pub position: Edge,
     /// Height in pixels at 100% scaling.
+    #[schemars(range(min = 24, max = 128))]
     pub height: u32,
     /// Where the app icons line up.
     pub alignment: Alignment,
@@ -34,27 +38,74 @@ impl Default for Bar {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// A screen edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Edge {
     Bottom,
     Top,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// How the app icons line up on the bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Alignment {
     Left,
     Center,
 }
 
+/// Smallest and largest bar height in pixels at 100% scaling.
+pub const HEIGHT_RANGE: std::ops::RangeInclusive<u32> = 24..=128;
+
+/// Why a config file was refused. The message names the line when the YAML says it.
+#[derive(Debug)]
+pub struct ConfigError(pub String);
+
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
 impl Config {
     /// Parses a config file's text. An empty file gives the defaults.
-    pub fn from_yaml(text: &str) -> Result<Self, serde_yaml_ng::Error> {
+    pub fn from_yaml(text: &str) -> Result<Self, ConfigError> {
         if text.trim().is_empty() {
             return Ok(Self::default());
         }
-        serde_yaml_ng::from_str(text)
+        let config: Self = serde_yaml_ng::from_str(text).map_err(|e| ConfigError(e.to_string()))?;
+        config.check()?;
+        Ok(config)
+    }
+
+    fn check(&self) -> Result<(), ConfigError> {
+        if !HEIGHT_RANGE.contains(&self.bar.height) {
+            return Err(ConfigError(format!(
+                "bar.height is {}; it must be between {} and {}",
+                self.bar.height,
+                HEIGHT_RANGE.start(),
+                HEIGHT_RANGE.end()
+            )));
+        }
+        Ok(())
+    }
+
+    /// The text of a new config file: the defaults, with a line that points editors at the schema.
+    pub fn default_file() -> String {
+        let body = serde_yaml_ng::to_string(&Self::default()).unwrap_or_default();
+        format!(
+            "# yaml-language-server: $schema=config.schema.json\n\
+             # MenYou config. Every key: https://github.com/Rafita2840/menYou/blob/main/docs/CONFIG.md\n\
+             # Changes apply as soon as you save.\n\n{body}"
+        )
+    }
+
+    /// The JSON Schema of the config file, for editors.
+    pub fn schema_json() -> String {
+        let schema = schemars::schema_for!(Config);
+        serde_json::to_string_pretty(&schema).unwrap_or_default() + "\n"
     }
 }
 
@@ -76,7 +127,36 @@ mod tests {
     }
 
     #[test]
-    fn unknown_key_is_an_error() {
-        assert!(Config::from_yaml("bar:\n  colour: red\n").is_err());
+    fn unknown_key_is_an_error_that_names_it() {
+        let error = Config::from_yaml("bar:\n  colour: red\n").unwrap_err();
+        assert!(error.to_string().contains("colour"), "{error}");
+    }
+
+    #[test]
+    fn error_names_the_line() {
+        let error = Config::from_yaml("bar:\n  height: 48\n  position: sideways\n").unwrap_err();
+        assert!(error.to_string().contains("line 3"), "{error}");
+    }
+
+    #[test]
+    fn height_out_of_range_is_an_error() {
+        assert!(Config::from_yaml("bar:\n  height: 4\n").is_err());
+        assert!(Config::from_yaml("bar:\n  height: 500\n").is_err());
+    }
+
+    #[test]
+    fn default_file_parses_back_to_defaults() {
+        assert_eq!(
+            Config::from_yaml(&Config::default_file()).unwrap(),
+            Config::default()
+        );
+    }
+
+    #[test]
+    fn schema_lists_the_keys() {
+        let schema = Config::schema_json();
+        for key in ["bar", "position", "height", "alignment", "bottom", "center"] {
+            assert!(schema.contains(key), "{key} missing from schema");
+        }
     }
 }

@@ -12,31 +12,34 @@ mod logger;
 #[cfg(windows)]
 mod app;
 #[cfg(windows)]
+mod config_file;
+#[cfg(windows)]
 mod watchdog;
 
 use args::Command;
 
 fn main() {
-    let command = match args::parse(std::env::args().skip(1)) {
-        Ok(command) => command,
+    let args = match args::parse(std::env::args().skip(1)) {
+        Ok(args) => args,
         Err(message) => {
             eprintln!("{message}");
             std::process::exit(2);
         }
     };
-    match command {
+    match args.command {
         Command::Help => println!("{}", args::USAGE),
         Command::Version => println!("menyou {}", env!("CARGO_PKG_VERSION")),
-        other => std::process::exit(run(other)),
+        Command::PrintSchema => print!("{}", menyou_core::config::Config::schema_json()),
+        _ => std::process::exit(run(args)),
     }
 }
 
 #[cfg(windows)]
-fn run(command: Command) -> i32 {
-    match command {
+fn run(args: args::Args) -> i32 {
+    match args.command {
         Command::Run => {
             logger::init("menyou");
-            app::run()
+            app::run(config_file::resolve(args.config))
         }
         Command::RestoreTaskbar => {
             logger::init("menyou");
@@ -49,12 +52,12 @@ fn run(command: Command) -> i32 {
             logger::init("watchdog");
             watchdog::run(pid)
         }
-        Command::Help | Command::Version => 0,
+        Command::Help | Command::Version | Command::PrintSchema => 0,
     }
 }
 
 #[cfg(not(windows))]
-fn run(_: Command) -> i32 {
+fn run(_: args::Args) -> i32 {
     eprintln!("MenYou runs on Windows 11 only.");
     1
 }

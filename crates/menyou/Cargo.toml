@@ -8,12 +8,13 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+menyou-core.workspace = true
 log.workspace = true
 chrono.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-menyou-core.workspace = true
 menyou-shell.workspace = true
+notify.workspace = true
 
 [target.'cfg(windows)'.dependencies.windows]
 workspace = true

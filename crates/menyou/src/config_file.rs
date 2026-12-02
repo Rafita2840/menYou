@@ -1,0 +1,94 @@
+//! Finding, creating, loading and watching the config file (T05, D8).
+
+use std::path::{Path, PathBuf};
+
+use menyou_core::config::Config;
+use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+
+/// `--config`, else `MENYOU_CONFIG`, else `%USERPROFILE%\.config\menyou\config.yaml`.
+pub fn resolve(arg: Option<PathBuf>) -> PathBuf {
+    arg.or_else(|| std::env::var_os("MENYOU_CONFIG").map(PathBuf::from))
+        .unwrap_or_else(|| {
+            let home = std::env::var_os("USERPROFILE")
+                .map(PathBuf::from)
+                .unwrap_or_default();
+            home.join(".config").join("menyou").join("config.yaml")
+        })
+}
+
+/// Loads the config, creating the file with the defaults on first run and writing the
+/// schema next to it. A file that can't be read or parsed gives the defaults and a log line.
+pub fn load_or_create(path: &Path) -> Config {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        log::warn!("can't create {}: {e}", dir.display());
+    }
+    // Kept up to date with this version of MenYou, so editors complete the right keys.
+    if let Err(e) = std::fs::write(dir.join("config.schema.json"), Config::schema_json()) {
+        log::warn!("can't write the config schema: {e}");
+    }
+    if !path.exists() {
+        match std::fs::write(path, Config::default_file()) {
+            Ok(()) => log::info!("created {}", path.display()),
+            Err(e) => log::warn!("can't create {}: {e}", path.display()),
+        }
+    }
+    read(path).unwrap_or_default()
+}
+
+/// Reads and parses the file, logging why if it can't.
+fn read(path: &Path) -> Option<Config> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) => {
+            log::error!("can't read {}: {e}", path.display());
+            return None;
+        }
+    };
+    match Config::from_yaml(&text) {
+        Ok(config) => Some(config),
+        Err(e) => {
+            log::error!(
+                "{} is not valid, keeping the last good config: {e}",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
+/// Watches the file's folder (editors often replace the file rather than write it) and
+/// calls `on_change` with each new valid config. Keep the returned watcher alive.
+pub fn watch(
+    path: &Path,
+    on_change: impl Fn(Config) + Send + 'static,
+) -> Option<RecommendedWatcher> {
+    let file = path.to_path_buf();
+    let name = path.file_name()?.to_os_string();
+    let handler = move |result: notify::Result<notify::Event>| {
+        let Ok(event) = result else { return };
+        let ours = event
+            .paths
+            .iter()
+            .any(|p| p.file_name() == Some(name.as_os_str()));
+        if ours
+            && matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_))
+            && let Some(config) = read(&file)
+        {
+            on_change(config);
+        }
+    };
+    let mut watcher = match notify::recommended_watcher(handler) {
+        Ok(watcher) => watcher,
+        Err(e) => {
+            log::warn!("config changes won't apply live: {e}");
+            return None;
+        }
+    };
+    let dir = path.parent().unwrap_or(Path::new("."));
+    if let Err(e) = watcher.watch(dir, RecursiveMode::NonRecursive) {
+        log::warn!("config changes won't apply live: {e}");
+        return None;
+    }
+    Some(watcher)
+}
