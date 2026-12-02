@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 use menyou_core::config::{self, Config};
+use menyou_render::{Renderer, Surface, Tint, transparency_enabled};
 use menyou_shell::appbar::{self, Edge};
 use menyou_shell::monitors::{self, Monitor};
 use menyou_shell::taskbar;
@@ -27,7 +28,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     RegisterWindowMessageW, SW_SHOWNA, SWP_NOACTIVATE, SetForegroundWindow, SetWindowPos,
     ShowWindow, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
     WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_MOUSEACTIVATE,
-    WM_RBUTTONUP, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{BOOL, PCWSTR, w};
 
@@ -41,12 +43,19 @@ const WM_REBUILD: u32 = WM_APP + 2;
 /// A new config arrived from the watcher thread (in `PENDING_CONFIG`).
 const WM_CONFIG: u32 = WM_APP + 3;
 const MENU_QUIT: usize = 1;
-/// The bar's background until the glass of T04: Windows 11's dark taskbar grey.
+/// The bar's background when Composition is unavailable (GDI, `0x00BBGGRR`).
 const BAR_COLOR: u32 = 0x001C_1C1C;
+/// Windows 11's dark taskbar grey over the glass.
+const TINT: Tint = Tint {
+    rgb: 0x1C1C1C,
+    opacity: 0.72,
+};
 
 struct Bar {
     hwnd: HWND,
     monitor: Monitor,
+    /// The glass; `None` when Composition is unavailable and GDI paints the colour.
+    surface: Option<Surface>,
 }
 
 /// The control window for other threads (an `HWND` isn't `Send`).
@@ -59,6 +68,9 @@ thread_local! {
     static CONTROL: Cell<HWND> = Cell::new(HWND::default());
     static BARS: RefCell<Vec<Bar>> = const { RefCell::new(Vec::new()) };
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
+    static RENDERER: RefCell<Option<Renderer>> = const { RefCell::new(None) };
+    /// Whether Windows' transparency effects are on, so the bars show glass.
+    static GLASS: Cell<bool> = const { Cell::new(true) };
 }
 
 /// Starts MenYou and runs until it quits. Returns the process exit code.
@@ -118,6 +130,11 @@ pub fn run(config_path: PathBuf) -> i32 {
         }
     });
     TASKBAR_CREATED.set(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
+    match Renderer::new() {
+        Ok(renderer) => RENDERER.set(Some(renderer)),
+        Err(e) => log::warn!("no Composition, the bars will be solid: {e}"),
+    }
+    GLASS.set(transparency_enabled());
 
     taskbar::hide();
     build_bars(instance);
@@ -209,10 +226,16 @@ fn edge() -> Edge {
 fn build_bars(instance: HINSTANCE) {
     let monitors = monitors::all();
     let mut bars = Vec::with_capacity(monitors.len());
+    let composed = RENDERER.with_borrow(|r| r.is_some());
+    let mut ex_style = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
+    if composed {
+        // DWM draws only our visuals; no GDI surface to keep in memory.
+        ex_style |= WS_EX_NOREDIRECTIONBITMAP;
+    }
     for monitor in monitors {
         let created = unsafe {
             CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+                ex_style,
                 BAR_CLASS,
                 w!("MenYou"),
                 WS_POPUP,
@@ -236,7 +259,20 @@ fn build_bars(instance: HINSTANCE) {
         if !appbar::register(hwnd, WM_APPBAR) {
             log::warn!("the shell refused an app bar; maximized windows may cover the bar");
         }
-        let bar = Bar { hwnd, monitor };
+        let surface = RENDERER.with_borrow(|r| {
+            r.as_ref()
+                .map(|r| r.attach(hwnd, TINT, GLASS.get()))
+                .transpose()
+                .unwrap_or_else(|e| {
+                    log::error!("could not give a bar its glass: {e}");
+                    None
+                })
+        });
+        let bar = Bar {
+            hwnd,
+            monitor,
+            surface,
+        };
         place(&bar);
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNA);
@@ -270,9 +306,12 @@ fn place(bar: &Bar) {
 
 fn destroy_bars() {
     for bar in BARS.take() {
-        appbar::unregister(bar.hwnd);
+        let Bar { hwnd, surface, .. } = bar;
+        // Detach the visuals before their window goes.
+        drop(surface);
+        appbar::unregister(hwnd);
         unsafe {
-            let _ = DestroyWindow(bar.hwnd);
+            let _ = DestroyWindow(hwnd);
         }
     }
 }
@@ -308,6 +347,22 @@ unsafe extern "system" fn control_proc(
                 rebuild();
             }
             LRESULT(0)
+        }
+        WM_SETTINGCHANGE => {
+            // Cheap to read; covers "Transparency effects" being switched.
+            let glass = transparency_enabled();
+            if glass != GLASS.get() {
+                log::info!("transparency effects {}", if glass { "on" } else { "off" });
+                GLASS.set(glass);
+                BARS.with_borrow(|bars| {
+                    for surface in bars.iter().filter_map(|b| b.surface.as_ref()) {
+                        if let Err(e) = surface.set(TINT, glass) {
+                            log::warn!("could not switch the glass: {e}");
+                        }
+                    }
+                });
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_DISPLAYCHANGE | WM_REBUILD => {
             rebuild();

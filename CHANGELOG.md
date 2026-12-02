@@ -9,4 +9,5 @@ All notable changes to MenYou are listed here. The format follows [Keep a Change
 - Repository setup: community files, issue and pull request templates, CI, and the Cargo workspace skeleton.
 - First design docs: decisions, architecture and config.
 - An empty bar on every monitor that reserves the screen edge and replaces Explorer's taskbar, which comes back on quit, sign-out, panic or kill (watchdog). `--quit` and `--restore-taskbar` options. Log file in `%LOCALAPPDATA%\menyou\logs`.
+- Glass bars: DWM's blurred backdrop under a dark tint through Windows.UI.Composition, solid when Windows' transparency effects are off.
 - Config file created on first run and applied live when saved, with a JSON Schema for editors (`config.schema.json`, `--print-schema`) and `--config <file>` / `MENYOU_CONFIG`.
