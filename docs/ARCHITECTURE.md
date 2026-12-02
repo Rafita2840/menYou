@@ -45,7 +45,7 @@ Hiding Explorer's taskbar is the riskiest thing MenYou does, so every way out re
 | Quit from the bar's menu, `menyou --quit`, Ctrl+C | MenYou, on `WM_CLOSE` |
 | Sign out or shut down | MenYou, on `WM_ENDSESSION` |
 | Panic | The panic hook, before the process ends |
-| Killed (Task Manager, crash in a dependency) | The watchdog: a second `menyou.exe --watchdog <pid>` that waits on MenYou's process handle |
+| Killed (Task Manager, crash in a dependency) | The watchdog: a second `menyou.exe --watchdog <pid>` that waits on MenYou's process handle. It is started with Explorer as its parent (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`), because Task Manager's "End task" ends a whole app group, children included |
 | Anything else | `menyou --restore-taskbar`, or restarting Explorer |
 
 `menyou_shell::taskbar::hide` first writes `%LOCALAPPDATA%\menyou\taskbar-hidden` with the user's own auto-hide setting; whoever restores reads it, puts the setting back, shows every `Shell_TrayWnd` / `Shell_SecondaryTrayWnd` and deletes the file. The file's presence is what tells the watchdog MenYou died without restoring. While hidden, a `SetWinEventHook(EVENT_OBJECT_SHOW)` on Explorer's process hides the taskbar again when Explorer shows it (no timer), and the `TaskbarCreated` broadcast re-hides it and re-registers the app bars after Explorer restarts.
