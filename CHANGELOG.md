@@ -8,3 +8,4 @@ All notable changes to MenYou are listed here. The format follows [Keep a Change
 
 - Repository setup: community files, issue and pull request templates, CI, and the Cargo workspace skeleton.
 - First design docs: decisions, architecture and config.
+- An empty bar on every monitor that reserves the screen edge and replaces Explorer's taskbar, which comes back on quit, sign-out, panic or kill (watchdog). `--quit` and `--restore-taskbar` options. Log file in `%LOCALAPPDATA%\menyou\logs`.

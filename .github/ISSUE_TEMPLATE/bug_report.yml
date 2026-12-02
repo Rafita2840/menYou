@@ -4,7 +4,7 @@ labels: ["bug"]
 body:
   - type: markdown
     attributes:
-      value: Thanks for reporting. If your Windows taskbar is gone, restart "Windows Explorer" from Task Manager to get it back.
+      value: Thanks for reporting. If your Windows taskbar is gone, run `menyou --restore-taskbar` or restart Windows Explorer from Task Manager to get it back.
   - type: textarea
     id: what
     attributes:
