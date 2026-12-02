@@ -26,8 +26,11 @@ The docs are the spec. A change that contradicts them updates the doc in the sam
 ```powershell
 cargo build --workspace
 cargo test --workspace
-cargo run -p menyou
+cargo run -p menyou                    # right-click the bar and choose "Quit MenYou", or press Ctrl+C
+cargo run -p menyou -- --restore-taskbar
 ```
+
+MenYou hides the Windows taskbar while it runs. It comes back when MenYou quits, panics or is killed (a small watchdog process restores it). If you ever end up without one, run `menyou --restore-taskbar` or restart "Windows Explorer" in Task Manager. The log is in `%LOCALAPPDATA%\menyou\logs\menyou.log` (`MENYOU_LOG=debug` for more).
 
 `menyou-core` holds logic with no Windows UI code, so most of it builds and tests on any OS.
 

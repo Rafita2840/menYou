@@ -23,7 +23,7 @@ The name plays on *menu*, with the **U** standing for **you**: every part of the
 - **Stay out of the way**: under 30 MB of memory and under 0.1% CPU when idle, measured on every change.
 - **Pair with [nutch](https://github.com/fmgoliveira/nutch)**: nutch owns the top of the screen, MenYou the bottom, and they look and talk like one shell.
 
-If MenYou exits or crashes, the Windows taskbar always comes back.
+If MenYou exits or crashes, the Windows taskbar always comes back. If it ever doesn't, run `menyou --restore-taskbar`, or restart "Windows Explorer" from Task Manager.
 
 ## Requirements
 

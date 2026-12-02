@@ -36,6 +36,20 @@ nutch ◄──► nutch link: hook client (port 18923) and \\.\pipe\menyou
 | App index | Start menu folders (`.lnk`), `shell:AppsFolder` | Built on a worker thread; kept current by folder watching |
 | Settings search | `ms-settings:` URIs | Static list |
 
+## Keeping the taskbar safe (D2)
+
+Hiding Explorer's taskbar is the riskiest thing MenYou does, so every way out restores it:
+
+| How MenYou stops | Who restores the taskbar |
+|---|---|
+| Quit from the bar's menu, `menyou --quit`, Ctrl+C | MenYou, on `WM_CLOSE` |
+| Sign out or shut down | MenYou, on `WM_ENDSESSION` |
+| Panic | The panic hook, before the process ends |
+| Killed (Task Manager, crash in a dependency) | The watchdog: a second `menyou.exe --watchdog <pid>` that waits on MenYou's process handle |
+| Anything else | `menyou --restore-taskbar`, or restarting Explorer |
+
+`menyou_shell::taskbar::hide` first writes `%LOCALAPPDATA%\menyou\taskbar-hidden` with the user's own auto-hide setting; whoever restores reads it, puts the setting back, shows every `Shell_TrayWnd` / `Shell_SecondaryTrayWnd` and deletes the file. The file's presence is what tells the watchdog MenYou died without restoring. While hidden, a `SetWinEventHook(EVENT_OBJECT_SHOW)` on Explorer's process hides the taskbar again when Explorer shows it (no timer), and the `TaskbarCreated` broadcast re-hides it and re-registers the app bars after Explorer restarts.
+
 ## Budgets
 
 | Measure | Budget |

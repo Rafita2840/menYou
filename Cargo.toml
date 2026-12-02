@@ -21,12 +21,12 @@ repository = "https://github.com/Rafita2840/menYou"
 [workspace.dependencies]
 menyou-core = { path = "crates/menyou-core" }
 menyou-shell = { path = "crates/menyou-shell" }
-menyou-render = { path = "crates/menyou-render" }
-menyou-launcher = { path = "crates/menyou-launcher" }
-menyou-ext = { path = "crates/menyou-ext" }
-menyou-ipc = { path = "crates/menyou-ipc" }
 serde = { version = "1", features = ["derive"] }
 serde_yaml_ng = "0.10"
+log = { version = "0.4", features = ["std"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# Pinned, like nutch. Each crate enables only the features it needs.
+windows = { version = "=0.62.2", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
