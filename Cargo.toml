@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/menyou",
+    "crates/menyou-core",
+    "crates/menyou-shell",
+    "crates/menyou-render",
+    "crates/menyou-launcher",
+    "crates/menyou-ext",
+    "crates/menyou-ipc",
+    "crates/menyou-settings",
+]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+repository = "https://github.com/Rafita2840/menYou"
+
+[workspace.dependencies]
+menyou-core = { path = "crates/menyou-core" }
+menyou-shell = { path = "crates/menyou-shell" }
+menyou-render = { path = "crates/menyou-render" }
+menyou-launcher = { path = "crates/menyou-launcher" }
+menyou-ext = { path = "crates/menyou-ext" }
+menyou-ipc = { path = "crates/menyou-ipc" }
+serde = { version = "1", features = ["derive"] }
+serde_yaml_ng = "0.10"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

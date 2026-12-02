@@ -1,0 +1,22 @@
+# The labels this repository uses (see CONTRIBUTING.md). Keep this file and the repo in sync.
+- { name: bug, color: d73a4a, description: Something doesn't work }
+- { name: feature, color: a2eeef, description: New feature or request }
+- { name: docs, color: 0075ca, description: Documentation }
+- { name: chore, color: ededed, description: Maintenance, tooling, dependencies }
+- { name: perf, color: fbca04, description: Memory or CPU use }
+- { name: "area:bar", color: 5319e7, description: The taskbar itself }
+- { name: "area:launcher", color: 5319e7, description: The search launcher }
+- { name: "area:tray", color: 5319e7, description: Tray icons }
+- { name: "area:config", color: 5319e7, description: Config file and schema }
+- { name: "area:settings", color: 5319e7, description: The settings app }
+- { name: "area:extensions", color: 5319e7, description: Script commands and plugins }
+- { name: "area:nutch", color: 5319e7, description: Integration with nutch }
+- { name: "area:infra", color: 5319e7, description: CI, releases, packaging }
+- { name: needs-decision, color: d93f0b, description: Waiting on a decision in docs/DECISIONS.md }
+- { name: needs-repro, color: d93f0b, description: Can't reproduce yet }
+- { name: blocked, color: b60205, description: Blocked by something else }
+- { name: good first issue, color: 7057ff, description: Good for newcomers }
+- { name: help wanted, color: 008672, description: Extra attention is needed }
+- { name: P0, color: b60205, description: Must fix now }
+- { name: P1, color: d93f0b, description: Next up }
+- { name: P2, color: fbca04, description: Later }
