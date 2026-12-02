@@ -1,0 +1,39 @@
+name: Feature request
+description: Suggest something MenYou should do.
+labels: ["feature"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: The problem or the workflow, before any solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could MenYou help?
+      description: What it could look like or how it could work. Mock-ups welcome.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Bar
+        - Launcher
+        - Tray
+        - Config or settings
+        - Extensions and script commands
+        - nutch integration
+        - Something else
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other apps or workarounds you use today.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contributing
+      options:
+        - label: I'd like to work on this myself.

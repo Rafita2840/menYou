@@ -1,0 +1,47 @@
+# Architecture
+
+MenYou is one Win32 process that draws its bars and launcher with Windows Composition, plus a settings app started on demand. Slow work runs on worker threads that send messages to the UI thread; the UI thread redraws only what changed, and DWM runs every animation. Idle, MenYou does no work.
+
+```
+config.yaml ──► menyou-core (state) ──► UI thread: bar per monitor, launcher ──► DWM (glass, animation, thumbnails)
+                     ▲
+Windows shell ──► worker threads: shell watcher, launcher index, script commands
+nutch ◄──► nutch link: hook client (port 18923) and \\.\pipe\menyou
+```
+
+## Crates
+
+| Crate | Holds | Windows UI code? |
+|---|---|---|
+| `menyou` | The app: windows per monitor, launcher window, hotkeys, wiring | Yes |
+| `menyou-core` | Config types, state, layout, search ranking. Unit tested | No |
+| `menyou-shell` | App bar, hiding and restoring Explorer's taskbar, window list, icons, launching | Yes |
+| `menyou-render` | Composition visuals, glass, text, animation | Yes |
+| `menyou-launcher` | Launcher sources and actions | Some |
+| `menyou-ext` | Script commands, later the plugin host | Some |
+| `menyou-ipc` | The named pipe protocol and a client library | Some |
+| `menyou-settings` | The settings app (separate process) | Yes |
+
+## Windows APIs per feature
+
+| Feature | API | Notes |
+|---|---|---|
+| Reserve the screen edge | `SHAppBarMessage` (`ABM_NEW`, `ABM_QUERYPOS`, `ABM_SETPOS`, `ABM_REMOVE`) | One app bar per monitor; react to `ABN_POSCHANGED` and display changes |
+| Hide Explorer's taskbar | `FindWindow("Shell_TrayWnd")`, `Shell_SecondaryTrayWnd`, `ShowWindow`, auto-hide state via `ABM_SETSTATE` | Restore on exit, panic, kill (watchdog) and Explorer restart (`TaskbarCreated`) |
+| Running apps | `EnumWindows` with the taskbar's rules, `RegisterShellHookWindow`, `SetWinEventHook` | Grouped by AppUserModelID |
+| Icons | AppUserModelID / shell item icons, `SHGetFileInfo` fallback | Decoded at display size only |
+| Launching | `IApplicationActivationManager` for packaged apps, `ShellExecuteEx` otherwise | |
+| Hover previews | `DwmRegisterThumbnail` | DWM draws them; no app work per frame |
+| Hotkeys | `RegisterHotKey` | Report clashes instead of failing silently |
+| App index | Start menu folders (`.lnk`), `shell:AppsFolder` | Built on a worker thread; kept current by folder watching |
+| Settings search | `ms-settings:` URIs | Static list |
+
+## Budgets
+
+| Measure | Budget |
+|---|---|
+| Idle private working set, bar on every monitor | < 30 MB |
+| Idle CPU over 60 s | < 0.1% |
+| Launcher open to first results | < 100 ms |
+
+Measure with Task Manager's "Memory (private working set)" column, or the perf script once it exists (task T07).

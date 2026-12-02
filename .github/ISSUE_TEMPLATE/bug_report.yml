@@ -1,0 +1,53 @@
+name: Bug report
+description: Something in MenYou doesn't work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for reporting. If your Windows taskbar is gone, restart "Windows Explorer" from Task Manager to get it back.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+  - type: input
+    id: version
+    attributes:
+      label: MenYou version or commit
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows build
+      description: Run `winver` and copy the version and OS build.
+      placeholder: 24H2, OS build 26100.xxxx
+    validations:
+      required: true
+  - type: input
+    id: monitors
+    attributes:
+      label: Monitors
+      description: How many, their resolution and scaling.
+      placeholder: 2 monitors, 2560x1440 at 125% and 1920x1080 at 100%
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The last lines of `%LOCALAPPDATA%\menyou\logs\menyou.log`.
+      render: text
+  - type: textarea
+    id: config
+    attributes:
+      label: Config
+      description: The relevant part of `%USERPROFILE%\.config\menyou\config.yaml`, if you changed it.
+      render: yaml
