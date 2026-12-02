@@ -1,0 +1,65 @@
+<div align="center">
+
+# MenYou
+
+**Your taskbar, your way.**
+An open-source taskbar for Windows 11 with a Raycast-style launcher built in. Native Rust, light enough to forget it's running.
+
+[![CI](https://github.com/Rafita2840/menYou/actions/workflows/ci.yml/badge.svg)](https://github.com/Rafita2840/menYou/actions/workflows/ci.yml)
+![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+</div>
+
+> **MenYou is in its first phase.** Nothing is usable yet. This is the right time to help shape it: read the [plan](#roadmap), pick an issue, or open a discussion.
+
+The name plays on *menu*, with the **U** standing for **you**: every part of the bar is yours to change.
+
+## What it will do
+
+- **Replace the Windows taskbar** on every monitor: pinned and running apps, a start button, a clock and a tray. Position, size, alignment, items, order and look all come from one config file, with a settings app on top.
+- **A launcher on a hotkey**: search apps, Store apps, Windows settings and system commands, with fuzzy matching. Bind any action to a shortcut.
+- **Script commands**: drop a script in a folder and it becomes a launcher command, in any language.
+- **Stay out of the way**: under 30 MB of memory and under 0.1% CPU when idle, measured on every change.
+- **Pair with [nutch](https://github.com/fmgoliveira/nutch)**: nutch owns the top of the screen, MenYou the bottom, and they look and talk like one shell.
+
+If MenYou exits or crashes, the Windows taskbar always comes back.
+
+## Requirements
+
+- Windows 11 23H2 or later (x64). Windows 10 is not supported.
+
+## Build from source
+
+You need [rustup](https://rustup.rs) (the toolchain pinned in `rust-toolchain.toml` installs on first build) and the Visual Studio 2022 Build Tools with the "Desktop development with C++" workload.
+
+```powershell
+git clone https://github.com/Rafita2840/menYou
+cd menYou
+cargo build --release
+cargo test --workspace
+```
+
+## Roadmap
+
+| Phase | Goal | Gate to move on |
+|---|---|---|
+| 0. Foundations | Repo, CI, docs; a spike that reserves the screen edge, hides and restores Explorer's taskbar, and draws one glass window | Empty bar on every monitor under 15 MB idle, and the native taskbar always comes back |
+| 1. A bar you can live with | Pinned and running apps, start button, clock, tray, config with live reload, installer | Used as the only taskbar for a week |
+| 2. Launcher (v0.1) | App, Store app, settings and command search, global shortcuts, script commands | Under 30 MB and 0.1% CPU idle |
+| 3. Polish and nutch | Settings app, hover thumbnails, shared themes, the MenYou pipe, winget | nutch and MenYou run together with no tray or hotkey clashes |
+| 4. Power features | File search, clipboard history, calculator, window actions, plugins | v1.0 |
+
+## Docs
+
+- [`docs/DECISIONS.md`](docs/DECISIONS.md): what is decided and why.
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): crates, threads, Windows APIs and resource budgets.
+- [`docs/CONFIG.md`](docs/CONFIG.md): the config file.
+
+## Contributing
+
+Ideas, bug reports and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md); issues labelled [`good first issue`](https://github.com/Rafita2840/menYou/labels/good%20first%20issue) are a good way in. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report security problems as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+MenYou is released under the [MIT license](LICENSE).
