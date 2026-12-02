@@ -23,6 +23,9 @@ menyou-core = { path = "crates/menyou-core" }
 menyou-shell = { path = "crates/menyou-shell" }
 serde = { version = "1", features = ["derive"] }
 serde_yaml_ng = "0.10"
+serde_json = "1"
+schemars = "1"
+notify = "9"
 log = { version = "0.4", features = ["std"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Pinned, like nutch. Each crate enables only the features it needs.

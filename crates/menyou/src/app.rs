@@ -2,6 +2,9 @@
 //! message loop (T02, T03).
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicIsize, Ordering};
 
 use menyou_core::config::{self, Config};
 use menyou_shell::appbar::{self, Edge};
@@ -35,6 +38,8 @@ const WM_APPBAR: u32 = WM_APP + 1;
 /// Rebuild every bar (monitors or scaling changed). Posted, so a bar never destroys itself
 /// inside its own window procedure.
 const WM_REBUILD: u32 = WM_APP + 2;
+/// A new config arrived from the watcher thread (in `PENDING_CONFIG`).
+const WM_CONFIG: u32 = WM_APP + 3;
 const MENU_QUIT: usize = 1;
 /// The bar's background until the glass of T04: Windows 11's dark taskbar grey.
 const BAR_COLOR: u32 = 0x001C_1C1C;
@@ -44,6 +49,11 @@ struct Bar {
     monitor: Monitor,
 }
 
+/// The control window for other threads (an `HWND` isn't `Send`).
+static CONTROL_RAW: AtomicIsize = AtomicIsize::new(0);
+/// The latest config from the watcher, picked up on `WM_CONFIG`.
+static PENDING_CONFIG: Mutex<Option<Config>> = Mutex::new(None);
+
 thread_local! {
     static CONFIG: RefCell<Config> = RefCell::new(Config::default());
     static CONTROL: Cell<HWND> = Cell::new(HWND::default());
@@ -52,7 +62,7 @@ thread_local! {
 }
 
 /// Starts MenYou and runs until it quits. Returns the process exit code.
-pub fn run() -> i32 {
+pub fn run(config_path: PathBuf) -> i32 {
     log::info!("MenYou {} starting", env!("CARGO_PKG_VERSION"));
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -94,6 +104,19 @@ pub fn run() -> i32 {
         }
     };
     CONTROL.set(control);
+    CONTROL_RAW.store(control.0 as isize, Ordering::Release);
+    log::info!("config: {}", config_path.display());
+    CONFIG.set(crate::config_file::load_or_create(&config_path));
+    let _watcher = crate::config_file::watch(&config_path, |config| {
+        if let Ok(mut slot) = PENDING_CONFIG.lock() {
+            *slot = Some(config);
+        }
+        let raw = CONTROL_RAW.load(Ordering::Acquire);
+        if raw != 0 {
+            let control = HWND(raw as *mut std::ffi::c_void);
+            let _ = unsafe { PostMessageW(Some(control), WM_CONFIG, WPARAM(0), LPARAM(0)) };
+        }
+    });
     TASKBAR_CREATED.set(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
 
     taskbar::hide();
@@ -275,6 +298,17 @@ unsafe extern "system" fn control_proc(
             rebuild();
             LRESULT(0)
         }
+        WM_CONFIG => {
+            let new = PENDING_CONFIG.lock().ok().and_then(|mut slot| slot.take());
+            if let Some(new) = new
+                && CONFIG.with_borrow(|old| *old != new)
+            {
+                log::info!("config changed");
+                CONFIG.set(new);
+                rebuild();
+            }
+            LRESULT(0)
+        }
         WM_DISPLAYCHANGE | WM_REBUILD => {
             rebuild();
             LRESULT(0)
@@ -289,6 +323,7 @@ unsafe extern "system" fn control_proc(
         }
         WM_CLOSE => {
             log::info!("quitting");
+            CONTROL_RAW.store(0, Ordering::Release);
             destroy_bars();
             taskbar::restore();
             unsafe {
