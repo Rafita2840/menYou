@@ -44,4 +44,4 @@ nutch ◄──► nutch link: hook client (port 18923) and \\.\pipe\menyou
 | Idle CPU over 60 s | < 0.1% |
 | Launcher open to first results | < 100 ms |
 
-Measure with Task Manager's "Memory (private working set)" column, or the perf script once it exists (task T07).
+Measure with `tools/perf.ps1` on a release build: it samples MenYou and its watchdog for 60 s and prints a table for the pull request. Task Manager's "Memory" column shows the same private working set.
