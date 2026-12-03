@@ -19,3 +19,10 @@ Each task has a spec here and a GitHub issue (linked in the table). Specs say wh
 | [T13](https://github.com/Rafita2840/menYou/issues/22) | Clock | 1 | bar | [T09](https://github.com/Rafita2840/menYou/issues/18) |
 | [T14](https://github.com/Rafita2840/menYou/issues/23) | System tray through MenYou's own Explorer hook (D11) | 1 | tray | [T09](https://github.com/Rafita2840/menYou/issues/18) |
 | [T15](https://github.com/Rafita2840/menYou/issues/24) | Phase 1 gate: full bar under 30 MB idle | 1 | infra | T09–T14 |
+| [T16](https://github.com/Rafita2840/menYou/issues/27) | Launcher window | 2 | launcher | [T09](https://github.com/Rafita2840/menYou/issues/18) |
+| [T17](https://github.com/Rafita2840/menYou/issues/28) | Installed apps in the launcher | 2 | launcher | [T16](https://github.com/Rafita2840/menYou/issues/27) |
+| [T18](https://github.com/Rafita2840/menYou/issues/29) | Fuzzy search and history | 2 | launcher | [T16](https://github.com/Rafita2840/menYou/issues/27) |
+| [T19](https://github.com/Rafita2840/menYou/issues/30) | Settings pages and commands | 2 | launcher | [T16](https://github.com/Rafita2840/menYou/issues/27) |
+| [T20](https://github.com/Rafita2840/menYou/issues/31) | Script commands | 2 | extensions | [T16](https://github.com/Rafita2840/menYou/issues/27) |
+| [T21](https://github.com/Rafita2840/menYou/issues/32) | Global shortcuts | 2 | launcher | T17, T19, T20 |
+| [T22](https://github.com/Rafita2840/menYou/issues/33) | Phase 2 gate: v0.1 under 30 MB idle | 2 | infra | T16–T21 |

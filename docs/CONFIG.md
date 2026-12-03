@@ -14,6 +14,14 @@ bar:
   position: bottom   # bottom | top
   height: 48         # px at 100% scaling, 24 to 128
   alignment: center  # left | center
+  start_button: launcher  # launcher | windows
+launcher:
+  hotkey: ctrl+alt+space
+shortcuts:
+  - keys: ctrl+alt+t
+    run: Microsoft.WindowsTerminal_8wekyb3d8bbwe!App
+  - keys: win+shift+l
+    run: command:lock
 pinned:
   - Microsoft.WindowsTerminal_8wekyb3d8bbwe!App
   - C:\Program Files\Mozilla Firefox\firefox.exe
@@ -26,6 +34,7 @@ pinned:
 | `position` | `bottom` \| `top` | `bottom` | Screen edge the bar sits on. At the top, the bar leaves room for nutch's island. |
 | `height` | integer, 24 to 128 | `48` | Height in pixels at 100% scaling. |
 | `alignment` | `left` \| `center` | `center` | Where the start button and the app icons line up. |
+| `start_button` | `launcher` \| `windows` | `launcher` | What the start button opens: MenYou's launcher, or Windows' Start menu. |
 
 ## `pinned`
 
@@ -37,3 +46,36 @@ Each entry is one of:
 - the **path of a program or shortcut**, such as `C:\Program Files\Mozilla Firefox\firefox.exe` or `%APPDATA%\Microsoft\Windows\Start Menu\Programs\App.lnk`. `%VARIABLES%` are expanded. A shortcut's running windows show on its button.
 
 "Pin to bar" and "Unpin from bar" in an app's right-click menu rewrite only this list in the file, keeping your comments and other keys.
+
+## `launcher`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `hotkey` | keys | `ctrl+alt+space` | Opens and closes the launcher from anywhere (D12). |
+
+Keys are written as modifiers and one key joined by `+`, in any order and case: `ctrl`, `alt`, `shift`, `win`, then a letter, a digit, `f1` to `f24`, `space`, `enter`, `tab`, `backspace`, `insert`, `delete`, `home`, `end`, `pageup`, `pagedown`, `left`, `up`, `right`, `down`, `pause`, `printscreen` or one of ``; = , - . / ` [ \ ] '``. A key needs a modifier, except F1 to F24.
+
+If another app already holds the keys, MenYou logs it and the launcher says so when you open it from the start button. The Claude desktop app's quick entry also uses `ctrl+alt+space` by default: change one of the two.
+
+The launcher finds installed apps (Start menu and Store), Windows settings pages, commands (`Lock`, `Sleep`, `Restart`, `Shut down`, `Sign out`, `Empty Recycle Bin`, `Open MenYou config`, `Open MenYou scripts folder`, `Quit MenYou`) and your [script commands](EXTENSIONS.md). What you open most comes first. Under every search, "Ask Claude" opens a new chat with what you typed, ready to send: in the Claude app when it is installed (its `claude://` links), else on claude.ai.
+
+| Key | Does |
+|---|---|
+| Enter | Open the selected result |
+| Ctrl+Enter | Open as administrator (apps and scripts) |
+| Up, Down, Page Up, Page Down, wheel | Move the selection |
+| Ctrl+Backspace | Delete the last word |
+| Ctrl+V | Paste |
+| Ctrl+Shift+C | Copy the result's id, for `shortcuts` |
+| Esc | Clear the search, then close |
+
+## `shortcuts`
+
+A list of global keyboard shortcuts. Default: empty. Each entry has:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `keys` | keys | Written as for `launcher.hotkey`. Two shortcuts, or a shortcut and the launcher, can't share keys. |
+| `run` | text | What it opens: an AppUserModelID or the path of a program, shortcut, file or folder; a URI such as `ms-settings:display` or `https://…`; `command:<name>` (`lock`, `sleep`, `restart`, `shutdown`, `signout`, `emptyrecyclebin`, `config`, `scripts`, `quit`); or `script:<file name>` for a script in the scripts folder. |
+
+The easiest way to get a `run` value: find the thing in the launcher and press Ctrl+Shift+C.

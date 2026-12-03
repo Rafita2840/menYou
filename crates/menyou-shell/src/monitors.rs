@@ -1,10 +1,12 @@
 //! The monitors, with their rectangles and DPI.
 
-use windows::Win32::Foundation::{LPARAM, RECT};
+use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromPoint, MonitorFromWindow,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow};
 use windows::core::BOOL;
 
 /// One display.
@@ -36,6 +38,26 @@ pub fn all() -> Vec<Monitor> {
         );
     }
     list
+}
+
+/// The monitor you are working on: the front window's, else the pointer's.
+pub fn active() -> Option<Monitor> {
+    // SAFETY: plain queries with valid out pointers.
+    let handle = unsafe {
+        let front = GetForegroundWindow();
+        if front.is_invalid() {
+            let mut at = POINT::default();
+            let _ = GetCursorPos(&mut at);
+            MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST)
+        } else {
+            MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST)
+        }
+    };
+    let all = all();
+    all.iter()
+        .find(|m| m.handle == handle)
+        .or_else(|| all.first())
+        .copied()
 }
 
 unsafe extern "system" fn collect(handle: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {

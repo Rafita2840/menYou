@@ -32,13 +32,17 @@ nutch ◄──► nutch link: hook client (port 18923) and \\.\pipe\menyou
 | Running apps | `EnumWindows` with the taskbar's rules (nutch's, in `menyou_core::apps`), `RegisterShellHookWindow`, `SetWinEventHook` (shown, hidden, cloaked, foreground) | Grouped by AppUserModelID, else the executable's path. Listed again 40 ms after a burst of events; no timer otherwise |
 | Icons | `IShellItemImageFactory` for the AppUserModelID or path, the window's own icon as fallback | Loaded on the `icons` worker thread, decoded at display size only, kept as Direct2D bitmaps while their app is on the bar |
 | Launching | `ShellExecuteEx`: a path as is, an AppUserModelID as `shell:AppsFolder\<id>` (packaged apps too) | |
-| Start button | The Windows key through `SendInput` | Opens Windows' Start menu; the launcher comes in Phase 2 |
+| Start button | The launcher, or the Windows key through `SendInput` (`bar.start_button: windows`) | |
 | Clock | `GetTimeFormatEx` / `GetDateFormatEx` with the user's formats | One-shot coalescable timer aimed at the next minute; also `WM_TIMECHANGE`, `WM_SETTINGCHANGE` and resume |
 | Tray | `menyou_trayhook.dll`, a `WH_CALLWNDPROC` hook on Explorer's taskbar thread, copies `Shell_NotifyIcon`'s `WM_COPYDATA` to the hidden `MenYou.TrayHost` window; `TaskbarCreated` broadcast gathers icons already there; clicks go to the app with `SendNotifyMessage` (D11) | Read-only, like nutch's hook, so both run side by side. Pictures are read while the message is handled; redraws settle 150 ms. No library next to `menyou.exe`: no tray, and a log line |
 | Hover previews | `DwmRegisterThumbnail` | DWM draws them; no app work per frame |
-| Hotkeys | `RegisterHotKey` | Report clashes instead of failing silently |
-| App index | Start menu folders (`.lnk`), `shell:AppsFolder` | Built on a worker thread; kept current by folder watching |
-| Settings search | `ms-settings:` URIs | Static list |
+| Hotkeys | `RegisterHotKey` on the control window, `MOD_NOREPEAT` | The launcher's and the `shortcuts`; re-registered when the config changes. A key another app holds is logged, and the launcher shows it |
+| Launcher window | A `WS_POPUP` tool window with the same glass as the bars, `DWMWA_WINDOW_CORNER_PREFERENCE` rounded, text typed through `WM_CHAR` | Created when opened and destroyed when closed, with its query, results and icons (D7) |
+| App index | `SHGetKnownFolderItem(FOLDERID_AppsFolder)` enumerated with `BHID_EnumItems`: Start menu shortcuts and Store apps, each with its parsing name | Built on the `launcher` worker thread at start, and again when the launcher opens 30 s or more after the last build; no folder watching, so no idle cost |
+| Launcher icons | `IShellItemImageFactory`, as for the bar | Loaded on the `launcher` thread for the rows shown only |
+| Script commands | The `scripts` folder next to the config, read with the index; `ShellExecuteEx` (PowerShell with `-File`, `cmd /k` for terminal mode) | D9 |
+| System commands | `LockWorkStation`, `SetSuspendState`, `shutdown.exe`, `SHEmptyRecycleBinW` | |
+| Settings search | `ms-settings:` URIs | Static list with search keywords |
 
 ## Drawing (D5)
 
@@ -66,6 +70,6 @@ Hiding Explorer's taskbar is the riskiest thing MenYou does, so every way out re
 |---|---|
 | Idle private working set, bar on every monitor | < 30 MB |
 | Idle CPU over 60 s | < 0.1% |
-| Launcher open to first results | < 100 ms |
+| Launcher open to first results | < 100 ms (the index is kept in memory, so results come from it at once) |
 
 Measure with `tools/perf.ps1` on a release build: it samples MenYou and its watchdog for 60 s and prints a table for the pull request. Task Manager's "Memory" column shows the same private working set.

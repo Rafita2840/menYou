@@ -109,7 +109,11 @@ pub fn paint(
     let mut shapes: Vec<Shape> = Vec::with_capacity(view.slots.len() * 3 + 8);
     // The highlight behind an item: 40 px square at a 48 px bar, or the clock's width.
     let highlight = |shapes: &mut Vec<Shape>, p: &Placed, color: Color| {
-        let inset = ((p.width as f32 - m.u(40.0)) / 2.0).max(m.u(2.0));
+        let inset = if p.item == Item::Clock {
+            m.u(2.0)
+        } else {
+            ((p.width as f32 - m.u(40.0)) / 2.0).max(m.u(2.0))
+        };
         let side = m.u(40.0);
         shapes.push(Shape::Rect {
             x: p.x as f32 + inset,

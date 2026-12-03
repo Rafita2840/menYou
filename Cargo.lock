@@ -226,6 +226,7 @@ dependencies = [
  "chrono",
  "log",
  "menyou-core",
+ "menyou-launcher",
  "menyou-render",
  "menyou-shell",
  "notify",
@@ -253,6 +254,12 @@ version = "0.0.0"
 [[package]]
 name = "menyou-launcher"
 version = "0.0.0"
+dependencies = [
+ "log",
+ "menyou-core",
+ "menyou-shell",
+ "windows",
+]
 
 [[package]]
 name = "menyou-render"

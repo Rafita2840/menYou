@@ -17,6 +17,8 @@ mod apps;
 #[cfg(windows)]
 mod config_file;
 #[cfg(windows)]
+mod launcher;
+#[cfg(windows)]
 mod scene;
 #[cfg(windows)]
 mod watchdog;

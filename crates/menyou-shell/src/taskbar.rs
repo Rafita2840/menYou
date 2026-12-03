@@ -5,15 +5,16 @@
 //! user's own auto-hide setting, then deletes it. A restore without the file still
 //! shows the taskbar, so a stuck user always gets it back.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
 use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Shell::{ABM_GETSTATE, ABM_SETSTATE, APPBARDATA, SHAppBarMessage};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_SHOW, EnumWindows, FindWindowW, GetClassNameW, GetWindowThreadProcessId,
-    IsWindowVisible, OBJID_WINDOW, SW_HIDE, SW_SHOWNA, ShowWindow, WINEVENT_OUTOFCONTEXT,
+    EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, EnumWindows, FindWindowW, GetClassNameW,
+    GetWindowThreadProcessId, IsWindowVisible, OBJID_WINDOW, SW_HIDE, SW_SHOWNA, ShowWindow,
+    WINEVENT_OUTOFCONTEXT,
 };
 use windows::core::{BOOL, w};
 
@@ -81,7 +82,18 @@ fn set_state(tray: HWND, state: isize) {
 thread_local! {
     /// Whether this thread hid the taskbar and wants it to stay hidden.
     static HIDING: Cell<bool> = const { Cell::new(false) };
-    static HOOK: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
+    static HOOKS: RefCell<Vec<HWINEVENTHOOK>> = const { RefCell::new(Vec::new()) };
+    /// The taskbar windows being kept hidden, so moves of other Explorer windows
+    /// are told apart without asking their class.
+    static TASKBARS: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
+}
+
+fn unhook_all() {
+    for hook in HOOKS.take() {
+        unsafe {
+            let _ = UnhookWinEvent(hook);
+        }
+    }
 }
 
 /// Hides every taskbar and sets auto-hide so it reserves no space.
@@ -113,6 +125,7 @@ pub fn hide() {
             let _ = ShowWindow(bar, SW_HIDE);
         }
     }
+    TASKBARS.set(bars.iter().map(|b| b.0 as isize).collect());
     HIDING.set(true);
     watch_explorer(tray);
     log::info!("taskbar hidden ({} window(s))", bars.len());
@@ -122,11 +135,8 @@ pub fn hide() {
 /// Safe to call more than once and from any process.
 pub fn restore() {
     HIDING.set(false);
-    if let Some(hook) = HOOK.take() {
-        unsafe {
-            let _ = UnhookWinEvent(hook);
-        }
-    }
+    unhook_all();
+    TASKBARS.take();
     let saved = state_file().and_then(|path| {
         let text = std::fs::read_to_string(&path).ok()?;
         let _ = std::fs::remove_file(&path);
@@ -159,48 +169,69 @@ pub fn left_hidden() -> bool {
     state_file().is_some_and(|p| p.exists())
 }
 
-/// Explorer shows its taskbar again at times (the Start menu, some shortcuts).
-/// Hide it again when that happens: an event, not a timer.
+/// Explorer shows its taskbar again at times (the Start menu, some shortcuts), and
+/// with auto-hide on it slides a taskbar in when the pointer reaches the screen edge,
+/// which on other monitors can move the window back on screen without a show event.
+/// Hide it again when either happens: events, not a timer.
 fn watch_explorer(tray: HWND) {
-    if let Some(old) = HOOK.take() {
-        unsafe {
-            let _ = UnhookWinEvent(old);
-        }
-    }
+    unhook_all();
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(tray, Some(&mut pid)) };
-    let hook = unsafe {
-        SetWinEventHook(
-            EVENT_OBJECT_SHOW,
-            EVENT_OBJECT_SHOW,
-            None,
-            Some(on_show),
-            pid,
-            0,
-            WINEVENT_OUTOFCONTEXT,
-        )
-    };
-    if hook.is_invalid() {
-        log::warn!("could not watch Explorer; the taskbar may reappear");
-    } else {
-        HOOK.set(Some(hook));
+    let mut hooks = Vec::new();
+    for event in [EVENT_OBJECT_SHOW, EVENT_OBJECT_LOCATIONCHANGE] {
+        let hook = unsafe {
+            SetWinEventHook(
+                event,
+                event,
+                None,
+                Some(on_event),
+                pid,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            )
+        };
+        if hook.is_invalid() {
+            log::warn!("could not watch Explorer; the taskbar may reappear");
+        } else {
+            hooks.push(hook);
+        }
     }
+    HOOKS.set(hooks);
 }
 
-unsafe extern "system" fn on_show(
+unsafe extern "system" fn on_event(
     _: HWINEVENTHOOK,
-    _: u32,
+    event: u32,
     hwnd: HWND,
     object: i32,
     _: i32,
     _: u32,
     _: u32,
 ) {
-    if object == OBJID_WINDOW.0 && HIDING.get() && is_taskbar(hwnd) {
-        unsafe {
-            if IsWindowVisible(hwnd).as_bool() {
-                let _ = ShowWindow(hwnd, SW_HIDE);
-            }
+    if object != OBJID_WINDOW.0 || !HIDING.get() {
+        return;
+    }
+    let known = TASKBARS.with_borrow(|t| t.contains(&(hwnd.0 as isize)));
+    // Moves are frequent (every Explorer window); only known taskbars are looked at.
+    // A new taskbar (a monitor was plugged in) arrives with a show event.
+    let taskbar = known || (event == EVENT_OBJECT_SHOW && is_taskbar(hwnd));
+    if !taskbar {
+        return;
+    }
+    if !known {
+        TASKBARS.with_borrow_mut(|t| t.push(hwnd.0 as isize));
+    }
+    unsafe {
+        if IsWindowVisible(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            log::info!(
+                "Explorer showed a taskbar again ({}); hid it",
+                if event == EVENT_OBJECT_SHOW {
+                    "shown"
+                } else {
+                    "moved"
+                }
+            );
         }
     }
 }

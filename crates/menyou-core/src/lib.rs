@@ -2,6 +2,8 @@
 
 pub mod apps;
 pub mod config;
+pub mod hotkey;
 pub mod layout;
 pub mod pins;
+pub mod search;
 pub mod tray;

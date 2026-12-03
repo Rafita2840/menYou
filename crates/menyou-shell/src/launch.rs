@@ -14,7 +14,7 @@ use windows::Win32::UI::Shell::{
     IShellLinkW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
     ShellLink,
 };
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
 use windows::core::{HSTRING, Interface, w};
 
 use crate::icons::expand;
@@ -40,6 +40,48 @@ pub fn launch(app: &str) {
     if let Err(e) = unsafe { ShellExecuteExW(&mut info) } {
         log::warn!("could not start {app}: {e}");
     }
+}
+
+/// How [`execute`] shows what it starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Show {
+    Normal,
+    Hidden,
+}
+
+/// Opens `file` (a program, document, folder or URI) with the shell, as a double click
+/// does: `verb` is `open` or `runas` (as administrator), `params` the command line.
+pub fn execute(
+    file: &str,
+    params: Option<&str>,
+    verb: &str,
+    show: Show,
+    dir: Option<&str>,
+) -> windows::core::Result<()> {
+    let file = HSTRING::from(file);
+    let verb = HSTRING::from(verb);
+    let params = params.map(HSTRING::from);
+    let dir = dir.map(HSTRING::from);
+    let pcwstr = |s: &Option<HSTRING>| {
+        s.as_ref().map_or(windows::core::PCWSTR::null(), |s| {
+            windows::core::PCWSTR(s.as_ptr())
+        })
+    };
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpVerb: windows::core::PCWSTR(verb.as_ptr()),
+        lpFile: windows::core::PCWSTR(file.as_ptr()),
+        lpParameters: pcwstr(&params),
+        lpDirectory: pcwstr(&dir),
+        nShow: match show {
+            Show::Normal => SW_SHOWNORMAL.0,
+            Show::Hidden => SW_HIDE.0,
+        },
+        ..Default::default()
+    };
+    // SAFETY: the strings outlive the call.
+    unsafe { ShellExecuteExW(&mut info) }
 }
 
 /// The program a shortcut (`.lnk`) points at, so its running windows match the pin.
