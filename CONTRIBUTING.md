@@ -24,7 +24,7 @@ The docs are the spec. A change that contradicts them updates the doc in the sam
 - Visual Studio 2022 Build Tools with "Desktop development with C++".
 
 ```powershell
-cargo build --workspace
+cargo build --workspace               # also builds menyou_trayhook.dll, which the tray needs next to menyou.exe
 cargo test --workspace
 cargo run -p menyou                    # right-click the bar and choose "Quit MenYou", or press Ctrl+C
 cargo run -p menyou -- --restore-taskbar
@@ -36,7 +36,7 @@ MenYou hides the Windows taskbar while it runs. It comes back when MenYou quits,
 
 ## Rules for changes
 
-- **The resource budget is a feature.** Idle private memory stays under 30 MB and idle CPU under 0.1%. A pull request that touches runtime code states its measured numbers: start a release build (`cargo run --release -p menyou`), then run `powershell -ExecutionPolicy Bypass -File tools/perf.ps1` and paste its table into the pull request.
+- **The resource budget is a feature.** Idle private memory stays under 30 MB and idle CPU under 0.1%. A pull request that touches runtime code states its measured numbers: start a release build (`cargo build --release`, then `cargo run --release -p menyou`), then run `powershell -ExecutionPolicy Bypass -File tools/perf.ps1` and paste its table into the pull request.
 - **No polling** where Windows offers an event. If something must be sampled, sample it only while it is on screen.
 - **No per-frame work for animation.** Animations run in the compositor (Composition springs and keyframes), not from a timer.
 - **No heavy dependencies** (an async runtime, a GUI toolkit or browser engine in the main process, a large HTTP client) without discussing it in an issue first.

@@ -92,3 +92,9 @@ pub fn watch(
     }
     Some(watcher)
 }
+
+/// Rewrites only the `pinned:` list in the config file, keeping the rest as written.
+pub fn save_pinned(path: &Path, pinned: &[String]) -> std::io::Result<()> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    std::fs::write(path, menyou_core::pins::set_pinned(&text, pinned))
+}

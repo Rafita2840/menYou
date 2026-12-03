@@ -33,4 +33,5 @@ jobs:
           path: |
             target/release/menyou.exe
             target/release/menyou-settings.exe
+            target/release/menyou_trayhook.dll
           if-no-files-found: error

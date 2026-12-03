@@ -21,6 +21,7 @@ nutch ◄──► nutch link: hook client (port 18923) and \\.\pipe\menyou
 | `menyou-ext` | Script commands, later the plugin host | Some |
 | `menyou-ipc` | The named pipe protocol and a client library | Some |
 | `menyou-settings` | The settings app (separate process) | Yes |
+| `menyou-trayhook` | The tray hook library Explorer loads (D11): copies tray messages, nothing else | Yes |
 
 ## Windows APIs per feature
 
@@ -28,9 +29,12 @@ nutch ◄──► nutch link: hook client (port 18923) and \\.\pipe\menyou
 |---|---|---|
 | Reserve the screen edge | `SHAppBarMessage` (`ABM_NEW`, `ABM_QUERYPOS`, `ABM_SETPOS`, `ABM_REMOVE`) | One app bar per monitor; react to `ABN_POSCHANGED` and display changes |
 | Hide Explorer's taskbar | `FindWindow("Shell_TrayWnd")`, `Shell_SecondaryTrayWnd`, `ShowWindow`, auto-hide state via `ABM_SETSTATE` | Restore on exit, panic, kill (watchdog) and Explorer restart (`TaskbarCreated`) |
-| Running apps | `EnumWindows` with the taskbar's rules, `RegisterShellHookWindow`, `SetWinEventHook` | Grouped by AppUserModelID |
-| Icons | AppUserModelID / shell item icons, `SHGetFileInfo` fallback | Decoded at display size only |
-| Launching | `IApplicationActivationManager` for packaged apps, `ShellExecuteEx` otherwise | |
+| Running apps | `EnumWindows` with the taskbar's rules (nutch's, in `menyou_core::apps`), `RegisterShellHookWindow`, `SetWinEventHook` (shown, hidden, cloaked, foreground) | Grouped by AppUserModelID, else the executable's path. Listed again 40 ms after a burst of events; no timer otherwise |
+| Icons | `IShellItemImageFactory` for the AppUserModelID or path, the window's own icon as fallback | Loaded on the `icons` worker thread, decoded at display size only, kept as Direct2D bitmaps while their app is on the bar |
+| Launching | `ShellExecuteEx`: a path as is, an AppUserModelID as `shell:AppsFolder\<id>` (packaged apps too) | |
+| Start button | The Windows key through `SendInput` | Opens Windows' Start menu; the launcher comes in Phase 2 |
+| Clock | `GetTimeFormatEx` / `GetDateFormatEx` with the user's formats | One-shot coalescable timer aimed at the next minute; also `WM_TIMECHANGE`, `WM_SETTINGCHANGE` and resume |
+| Tray | `menyou_trayhook.dll`, a `WH_CALLWNDPROC` hook on Explorer's taskbar thread, copies `Shell_NotifyIcon`'s `WM_COPYDATA` to the hidden `MenYou.TrayHost` window; `TaskbarCreated` broadcast gathers icons already there; clicks go to the app with `SendNotifyMessage` (D11) | Read-only, like nutch's hook, so both run side by side. Pictures are read while the message is handled; redraws settle 150 ms. No library next to `menyou.exe`: no tray, and a log line |
 | Hover previews | `DwmRegisterThumbnail` | DWM draws them; no app work per frame |
 | Hotkeys | `RegisterHotKey` | Report clashes instead of failing silently |
 | App index | Start menu folders (`.lnk`), `shell:AppsFolder` | Built on a worker thread; kept current by folder watching |
@@ -39,6 +43,8 @@ nutch ◄──► nutch link: hook client (port 18923) and \\.\pipe\menyou
 ## Drawing (D5)
 
 `menyou-render` owns one `Compositor` on the UI thread (with its `DispatcherQueueController`). Each bar window is created with `WS_EX_NOREDIRECTIONBITMAP` and `DWMWA_USE_HOSTBACKDROPBRUSH`, and gets a `DesktopWindowTarget` with two sprite visuals: the host backdrop brush (what is behind the window, blurred by DWM) and a tint on top. When "Transparency effects" is off in Windows (read from the registry on `WM_SETTINGCHANGE`), the backdrop is hidden and the tint is opaque. DWM does all the drawing; MenYou only changes the tree when something changes. If Composition is unavailable, the bars fall back to a GDI solid colour.
+
+Over the tint sits a content visual: one `CompositionDrawingSurface` per bar, the bar's size, drawn with Direct2D and DirectWrite on a WARP Direct3D device (as nutch does, so no graphics driver loads into the process). `menyou/src/scene.rs` turns the state into a list of shapes (rounded rectangles, icon bitmaps, text) and the whole bar is drawn in one pass, only when something on it changes: an app opens or closes, the front window changes, an icon arrives, the pointer moves onto another item, or the minute changes.
 
 ## Keeping the taskbar safe (D2)
 

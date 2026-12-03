@@ -1,10 +1,15 @@
 //! The bar's glass: DWM's blurred host backdrop under a tint, or the tint alone when
 //! Windows' transparency effects are off (T04).
 
+use std::cell::RefCell;
 use windows::System::DispatcherQueueController;
 use windows::UI::Color;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
-use windows::UI::Composition::{CompositionColorBrush, Compositor, ContainerVisual, SpriteVisual};
+
+use windows::UI::Composition::{
+    CompositionColorBrush, CompositionDrawingSurface, CompositionStretch, Compositor,
+    ContainerVisual, SpriteVisual,
+};
 use windows::Win32::Foundation::{HWND, TRUE};
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
@@ -14,6 +19,8 @@ use windows::Win32::System::WinRT::{
 };
 use windows::core::{Interface, Result, w};
 use windows_numerics::Vector2;
+
+use crate::paint::{Painter, Shape};
 
 /// The colour laid over the glass, as `0xRRGGBB` plus an opacity for when the glass is on.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,6 +51,8 @@ pub struct Renderer {
     // Keeps the thread's dispatcher queue, which the compositor needs, alive.
     _queue: DispatcherQueueController,
     compositor: Compositor,
+    /// Icons and text; `None` if Direct2D could not start, and the bars stay empty.
+    painter: Option<Painter>,
 }
 
 impl Renderer {
@@ -55,10 +64,18 @@ impl Renderer {
         };
         let queue = unsafe { CreateDispatcherQueueController(options)? };
         let compositor = Compositor::new()?;
+        let painter = Painter::new(&compositor)
+            .inspect_err(|e| log::error!("no Direct2D, the bars will be empty: {e}"))
+            .ok();
         Ok(Self {
             _queue: queue,
             compositor,
+            painter,
         })
+    }
+
+    pub fn painter(&self) -> Option<&Painter> {
+        self.painter.as_ref()
     }
 
     /// Gives `hwnd` a glass background. The window must have been created with
@@ -89,8 +106,10 @@ impl Renderer {
         let tint_visual = self.compositor.CreateSpriteVisual()?;
         tint_visual.SetRelativeSizeAdjustment(full)?;
         tint_visual.SetBrush(&tint_brush)?;
+        let content = self.compositor.CreateSpriteVisual()?;
         root.Children()?.InsertAtBottom(&backdrop)?;
         root.Children()?.InsertAtTop(&tint_visual)?;
+        root.Children()?.InsertAtTop(&content)?;
         target.SetRoot(&root)?;
 
         let surface = Surface {
@@ -99,6 +118,8 @@ impl Renderer {
             backdrop,
             _tint_visual: tint_visual,
             tint_brush,
+            content,
+            drawing: RefCell::new(None),
         };
         surface.set(tint, glass)?;
         Ok(surface)
@@ -112,6 +133,16 @@ pub struct Surface {
     backdrop: SpriteVisual,
     _tint_visual: SpriteVisual,
     tint_brush: CompositionColorBrush,
+    /// Icons and text, over the tint.
+    content: SpriteVisual,
+    drawing: RefCell<Option<Drawing>>,
+}
+
+/// The surface the content is drawn on, and its size in pixels.
+struct Drawing {
+    surface: CompositionDrawingSurface,
+    width: u32,
+    height: u32,
 }
 
 impl Surface {
@@ -119,6 +150,44 @@ impl Surface {
     pub fn set(&self, tint: Tint, glass: bool) -> Result<()> {
         self.backdrop.SetIsVisible(glass)?;
         self.tint_brush.SetColor(tint.color(glass))
+    }
+
+    /// Draws the bar's icons and text, `width` by `height` pixels. Call only when
+    /// something changed: DWM keeps showing the last drawing.
+    pub fn paint(
+        &self,
+        renderer: &Renderer,
+        width: u32,
+        height: u32,
+        shapes: &[Shape],
+    ) -> Result<()> {
+        let Some(painter) = renderer.painter() else {
+            return Ok(());
+        };
+        let (width, height) = (width.max(1), height.max(1));
+        let mut drawing = self.drawing.borrow_mut();
+        if drawing
+            .as_ref()
+            .is_none_or(|d| d.width != width || d.height != height)
+        {
+            let surface = painter.surface(width, height)?;
+            let brush = renderer
+                .compositor
+                .CreateSurfaceBrushWithSurface(&surface)?;
+            brush.SetStretch(CompositionStretch::None)?;
+            self.content.SetBrush(&brush)?;
+            self.content.SetSize(Vector2 {
+                X: width as f32,
+                Y: height as f32,
+            })?;
+            *drawing = Some(Drawing {
+                surface,
+                width,
+                height,
+            });
+        }
+        let drawing = drawing.as_ref().expect("made above");
+        painter.draw(&drawing.surface, shapes)
     }
 }
 
@@ -140,4 +209,28 @@ pub fn transparency_enabled() -> bool {
     };
     // Missing value: Windows' default, which is on.
     status.is_err() || value != 0
+}
+
+/// Windows' accent colour as `0xRRGGBB` (Personalization > Colors), or Windows'
+/// default blue. Read again on `WM_SETTINGCHANGE`.
+pub fn accent_color() -> u32 {
+    let mut value = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\DWM"),
+            w!("AccentColor"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut value as *mut u32).cast()),
+            Some(&mut size),
+        )
+    };
+    if status.is_err() {
+        return 0x0078D4;
+    }
+    // Stored as 0xAABBGGRR.
+    let (r, g, b) = (value & 0xFF, (value >> 8) & 0xFF, (value >> 16) & 0xFF);
+    (r << 16) | (g << 8) | b
 }

@@ -1,0 +1,249 @@
+//! What one bar shows: the start button, the apps and the clock, laid out and
+//! drawn in one pass whenever something on it changes (T09–T13).
+
+use menyou_core::apps::Slot;
+use menyou_core::config::Alignment;
+use menyou_core::layout::{self, Item, Placed, Sizes};
+use menyou_render::{Align, Color, Renderer, Shape, Surface};
+
+use crate::apps::icon_key;
+
+/// The clock's two lines.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Clock {
+    pub time: String,
+    pub date: String,
+}
+
+/// Everything a bar's drawing depends on besides its size.
+pub struct View<'a> {
+    pub alignment: Alignment,
+    pub slots: &'a [Slot],
+    pub hover: Option<Item>,
+    pub clock: &'a Clock,
+    pub accent: u32,
+    /// The bitmap keys of the tray icons to show, in order.
+    pub tray: &'a [String],
+}
+
+const WHITE: u32 = 0xFFFFFF;
+const TEXT: Color = Color::new(WHITE, 1.0);
+const HOVER: Color = Color::new(WHITE, 0.08);
+const ACTIVE: Color = Color::new(WHITE, 0.06);
+const RUNNING: Color = Color::new(0x9D9D9D, 1.0);
+/// Windows' "needs attention" orange.
+const FLASHING: Color = Color::new(0xF7630C, 0.55);
+const PLACEHOLDER: Color = Color::new(WHITE, 0.25);
+
+/// Lengths for a bar `height` pixels tall, as Windows 11 draws a 48 px taskbar.
+struct Metrics {
+    /// 1 at a 48 px bar.
+    unit: f32,
+    slot: i32,
+    icon: u32,
+    tray_slot: i32,
+    tray_icon: u32,
+    font: f32,
+}
+
+impl Metrics {
+    fn new(height: i32) -> Self {
+        let unit = height as f32 / 48.0;
+        Self {
+            unit,
+            slot: (44.0 * unit).round() as i32,
+            icon: (24.0 * unit).round().max(8.0) as u32,
+            tray_slot: (32.0 * unit).round() as i32,
+            tray_icon: (16.0 * unit).round().max(8.0) as u32,
+            font: 12.0 * unit,
+        }
+    }
+
+    fn u(&self, px: f32) -> f32 {
+        (px * self.unit).round()
+    }
+}
+
+/// The icon size for a bar of this height, which icons are loaded at.
+pub fn icon_side(height: i32) -> u32 {
+    Metrics::new(height).icon
+}
+
+/// The tray icon size for a bar of this height.
+pub fn tray_side(height: i32) -> u32 {
+    Metrics::new(height).tray_icon
+}
+
+/// Lays out and draws a bar `width` by `height` pixels. Returns where each item is,
+/// for clicks.
+pub fn paint(
+    renderer: &Renderer,
+    surface: &Surface,
+    width: i32,
+    height: i32,
+    view: &View,
+) -> Vec<Placed> {
+    let m = Metrics::new(height);
+    let painter = renderer.painter();
+    let clock_text = painter
+        .map(|p| {
+            p.text_width(&view.clock.time, m.font, 400)
+                .max(p.text_width(&view.clock.date, m.font, 400))
+        })
+        .unwrap_or(m.font * 6.0);
+    let sizes = Sizes {
+        width,
+        slot: m.slot,
+        tray_slot: m.tray_slot,
+        clock: (clock_text + m.u(24.0)).ceil() as i32,
+        margin: m.u(6.0) as i32,
+    };
+    let placed = layout::layout(sizes, view.alignment, view.slots.len(), view.tray.len());
+
+    let keys: Vec<String> = view
+        .slots
+        .iter()
+        .map(|s| icon_key(&s.app, m.icon))
+        .collect();
+    let h = height as f32;
+    let mut shapes: Vec<Shape> = Vec::with_capacity(view.slots.len() * 3 + 8);
+    // The highlight behind an item: 40 px square at a 48 px bar, or the clock's width.
+    let highlight = |shapes: &mut Vec<Shape>, p: &Placed, color: Color| {
+        let inset = ((p.width as f32 - m.u(40.0)) / 2.0).max(m.u(2.0));
+        let side = m.u(40.0);
+        shapes.push(Shape::Rect {
+            x: p.x as f32 + inset,
+            y: (h - side) / 2.0,
+            w: p.width as f32 - 2.0 * inset,
+            h: side,
+            radius: m.u(4.0),
+            color,
+        });
+    };
+    for p in &placed {
+        let hovered = view.hover == Some(p.item);
+        match p.item {
+            Item::Start => {
+                if hovered {
+                    highlight(&mut shapes, p, HOVER);
+                }
+                start_glyph(&mut shapes, p, h, &m, view.accent);
+            }
+            Item::App(i) => {
+                let slot = &view.slots[i];
+                if slot.flashing {
+                    highlight(&mut shapes, p, FLASHING);
+                } else if hovered {
+                    highlight(&mut shapes, p, HOVER);
+                } else if slot.active {
+                    highlight(&mut shapes, p, ACTIVE);
+                }
+                let side = m.icon as f32;
+                let (x, y) = (
+                    p.x as f32 + (p.width as f32 - side) / 2.0,
+                    ((h - side) / 2.0).round(),
+                );
+                let key = &keys[i];
+                if painter.is_some_and(|pt| pt.has_bitmap(key)) {
+                    shapes.push(Shape::Bitmap {
+                        x,
+                        y,
+                        w: side,
+                        h: side,
+                        key,
+                    });
+                } else {
+                    shapes.push(Shape::Rect {
+                        x: x + m.u(2.0),
+                        y: y + m.u(2.0),
+                        w: side - m.u(4.0),
+                        h: side - m.u(4.0),
+                        radius: m.u(4.0),
+                        color: PLACEHOLDER,
+                    });
+                }
+                if slot.running() {
+                    let (w, color) = if slot.active {
+                        (m.u(16.0), Color::new(view.accent, 1.0))
+                    } else {
+                        (m.u(6.0), RUNNING)
+                    };
+                    let bar_h = m.u(3.0).max(2.0);
+                    shapes.push(Shape::Rect {
+                        x: p.x as f32 + (p.width as f32 - w) / 2.0,
+                        y: h - bar_h - m.u(2.0),
+                        w,
+                        h: bar_h,
+                        radius: bar_h / 2.0,
+                        color,
+                    });
+                }
+            }
+            Item::Tray(i) => {
+                if hovered {
+                    let side = m.u(32.0).min(p.width as f32);
+                    shapes.push(Shape::Rect {
+                        x: p.x as f32 + (p.width as f32 - side) / 2.0,
+                        y: (h - side) / 2.0,
+                        w: side,
+                        h: side,
+                        radius: m.u(4.0),
+                        color: HOVER,
+                    });
+                }
+                let side = m.tray_icon as f32;
+                shapes.push(Shape::Bitmap {
+                    x: p.x as f32 + ((p.width as f32 - side) / 2.0).round(),
+                    y: ((h - side) / 2.0).round(),
+                    w: side,
+                    h: side,
+                    key: &view.tray[i],
+                });
+            }
+            Item::Clock => {
+                if hovered {
+                    highlight(&mut shapes, p, HOVER);
+                }
+                let pad = m.u(12.0);
+                let line = m.font * 1.35;
+                let top = (h - 2.0 * line) / 2.0;
+                for (k, text) in [&view.clock.time, &view.clock.date].into_iter().enumerate() {
+                    shapes.push(Shape::Text {
+                        x: p.x as f32 + pad,
+                        y: top + k as f32 * line,
+                        w: p.width as f32 - 2.0 * pad,
+                        h: line,
+                        text,
+                        size: m.font,
+                        weight: 400,
+                        align: Align::Right,
+                        color: TEXT,
+                    });
+                }
+            }
+        }
+    }
+    if let Err(e) = surface.paint(renderer, width as u32, height as u32, &shapes) {
+        log::warn!("could not draw a bar: {e}");
+    }
+    placed
+}
+
+/// Four rounded squares in the accent colour.
+fn start_glyph(shapes: &mut Vec<Shape>, p: &Placed, h: f32, m: &Metrics, accent: u32) {
+    let size = m.u(20.0);
+    let gap = m.u(2.0);
+    let square = (size - gap) / 2.0;
+    let x0 = p.x as f32 + (p.width as f32 - size) / 2.0;
+    let y0 = ((h - size) / 2.0).round();
+    for (col, row) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+        shapes.push(Shape::Rect {
+            x: x0 + col * (square + gap),
+            y: y0 + row * (square + gap),
+            w: square,
+            h: square,
+            radius: m.u(2.0),
+            color: Color::new(accent, 1.0),
+        });
+    }
+}
