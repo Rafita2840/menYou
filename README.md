@@ -11,7 +11,7 @@ An open-source taskbar for Windows 11 with a Raycast-style launcher built in. Na
 
 </div>
 
-> **MenYou is in its first phase.** Nothing is usable yet. This is the right time to help shape it: read the [plan](#roadmap), pick an issue, or open a discussion.
+> **MenYou is in its first phase.** It replaces the taskbar with an empty glass bar, and nothing more yet. This is the right time to help shape it: read the [plan](#roadmap), pick an issue, or open a discussion.
 
 The name plays on *menu*, with the **U** standing for **you**: every part of the bar is yours to change.
 
@@ -24,6 +24,18 @@ The name plays on *menu*, with the **U** standing for **you**: every part of the
 - **Pair with [nutch](https://github.com/fmgoliveira/nutch)**: nutch owns the top of the screen, MenYou the bottom, and they look and talk like one shell.
 
 If MenYou exits or crashes, the Windows taskbar always comes back. If it ever doesn't, run `menyou --restore-taskbar`, or restart "Windows Explorer" from Task Manager.
+
+## Resource use
+
+Measured with [`tools/perf.ps1`](tools/perf.ps1) on a release build, idle, 2 monitors, 12 logical processors (Phase 0, 2026-12-03):
+
+| Process | Private memory | CPU |
+|---|---|---|
+| `menyou` (glass bar on each monitor) | 1.6 MB | 0.000% |
+| watchdog | 1.0 MB | 0.000% |
+| **Total** | **2.6 MB** | **0.000%** |
+
+The budget is under 30 MB and 0.1% CPU (D6).
 
 ## Requirements
 
