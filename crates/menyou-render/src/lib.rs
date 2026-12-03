@@ -1,1 +1,11 @@
-//! Composition visuals, acrylic glass, text and animations. Arrives with the Phase 0 spike.
+//! Composition visuals for the bars and, later, the launcher (D5).
+//!
+//! Everything is drawn by DWM through `Windows.UI.Composition`: MenYou builds a small
+//! tree of visuals once and changes it only when something changes, so it does no work
+//! per frame. Windows-only; empty elsewhere.
+
+#[cfg(windows)]
+mod glass;
+
+#[cfg(windows)]
+pub use glass::{Renderer, Surface, Tint, transparency_enabled};

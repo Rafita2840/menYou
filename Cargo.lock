@@ -226,6 +226,7 @@ dependencies = [
  "chrono",
  "log",
  "menyou-core",
+ "menyou-render",
  "menyou-shell",
  "notify",
  "windows",
@@ -256,6 +257,10 @@ version = "0.0.0"
 [[package]]
 name = "menyou-render"
 version = "0.0.0"
+dependencies = [
+ "windows",
+ "windows-numerics",
+]
 
 [[package]]
 name = "menyou-settings"

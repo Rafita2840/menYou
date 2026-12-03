@@ -36,6 +36,10 @@ nutch ◄──► nutch link: hook client (port 18923) and \\.\pipe\menyou
 | App index | Start menu folders (`.lnk`), `shell:AppsFolder` | Built on a worker thread; kept current by folder watching |
 | Settings search | `ms-settings:` URIs | Static list |
 
+## Drawing (D5)
+
+`menyou-render` owns one `Compositor` on the UI thread (with its `DispatcherQueueController`). Each bar window is created with `WS_EX_NOREDIRECTIONBITMAP` and `DWMWA_USE_HOSTBACKDROPBRUSH`, and gets a `DesktopWindowTarget` with two sprite visuals: the host backdrop brush (what is behind the window, blurred by DWM) and a tint on top. When "Transparency effects" is off in Windows (read from the registry on `WM_SETTINGCHANGE`), the backdrop is hidden and the tint is opaque. DWM does all the drawing; MenYou only changes the tree when something changes. If Composition is unavailable, the bars fall back to a GDI solid colour.
+
 ## Keeping the taskbar safe (D2)
 
 Hiding Explorer's taskbar is the riskiest thing MenYou does, so every way out restores it:
