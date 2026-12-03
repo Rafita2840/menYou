@@ -235,6 +235,11 @@ pub fn run(config_path: PathBuf) -> i32 {
     if taskbar::left_hidden() {
         taskbar::restore();
     }
+    // Let go of the icon thread and the Direct3D device now, while every thread is
+    // alive. Left to the thread-local destructors, they run inside the process's exit,
+    // after Windows has stopped the device's worker threads, and the exit never ends.
+    APPS.take();
+    RENDERER.take();
     log::info!("MenYou stopped");
     0
 }
