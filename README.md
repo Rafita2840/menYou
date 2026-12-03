@@ -11,7 +11,7 @@ An open-source taskbar for Windows 11 with a Raycast-style launcher built in. Na
 
 </div>
 
-> **MenYou is in its first phase.** It replaces the taskbar with an empty glass bar, and nothing more yet. This is the right time to help shape it: read the [plan](#roadmap), pick an issue, or open a discussion.
+> **MenYou is pre-alpha.** It replaces the taskbar with its own bar (start button, apps, tray, clock) and has a launcher on `Ctrl+Alt+Space`. This is the right time to help shape it: read the [plan](#roadmap), pick an issue, or open a discussion.
 
 The name plays on *menu*, with the **U** standing for **you**: every part of the bar is yours to change.
 
@@ -70,7 +70,8 @@ cargo test --workspace
 
 - [`docs/DECISIONS.md`](docs/DECISIONS.md): what is decided and why.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): crates, threads, Windows APIs and resource budgets.
-- [`docs/CONFIG.md`](docs/CONFIG.md): the config file.
+- [`docs/CONFIG.md`](docs/CONFIG.md): the config file, the launcher and shortcuts.
+- [`docs/EXTENSIONS.md`](docs/EXTENSIONS.md): script commands.
 
 ## Contributing
 

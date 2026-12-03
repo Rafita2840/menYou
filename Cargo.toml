@@ -33,6 +33,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # windows-numerics is the part of windows-rs that holds Vector2/Vector3.
 windows-numerics = "0.3"
 menyou-render = { path = "crates/menyou-render" }
+menyou-launcher = { path = "crates/menyou-launcher" }
 windows = { version = "=0.62.2", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]

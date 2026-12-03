@@ -9,6 +9,8 @@ pub mod appbar;
 #[cfg(windows)]
 pub mod apps;
 #[cfg(windows)]
+pub mod clipboard;
+#[cfg(windows)]
 pub mod clock;
 #[cfg(windows)]
 pub mod icons;

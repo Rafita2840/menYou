@@ -7,6 +7,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::hotkey::Hotkey;
+
 /// The MenYou config file. Missing keys take their defaults.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -16,6 +18,42 @@ pub struct Config {
     /// Apps kept on the bar, in order: each an AppUserModelID (such as
     /// `Microsoft.WindowsTerminal_8wekyb3d8bbwe!App`) or the path of a program or shortcut.
     pub pinned: Vec<String>,
+    /// The search window.
+    pub launcher: Launcher,
+    /// Global keyboard shortcuts, each opening one thing the launcher can open.
+    pub shortcuts: Vec<Shortcut>,
+}
+
+/// The launcher: a search window for apps, settings pages, commands and scripts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Launcher {
+    /// The shortcut that opens and closes the launcher, such as `ctrl+alt+space`.
+    pub hotkey: String,
+}
+
+impl Default for Launcher {
+    fn default() -> Self {
+        Self {
+            hotkey: DEFAULT_HOTKEY.to_owned(),
+        }
+    }
+}
+
+/// The launcher's shortcut when the config names none.
+pub const DEFAULT_HOTKEY: &str = "ctrl+alt+space";
+
+/// A global keyboard shortcut.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Shortcut {
+    /// The keys, such as `ctrl+alt+t`: ctrl, alt, shift and win, plus one key.
+    pub keys: String,
+    /// What it opens: an AppUserModelID or the path of a program, shortcut, file or
+    /// folder, a URI such as `ms-settings:display`, `command:<name>` (such as
+    /// `command:lock`) or `script:<file name>`. The launcher's Ctrl+Shift+C copies
+    /// the result's.
+    pub run: String,
 }
 
 /// The bar on each monitor.
@@ -29,6 +67,8 @@ pub struct Bar {
     pub height: u32,
     /// Where the app icons line up.
     pub alignment: Alignment,
+    /// What the start button opens.
+    pub start_button: StartButton,
 }
 
 impl Default for Bar {
@@ -37,6 +77,7 @@ impl Default for Bar {
             position: Edge::Bottom,
             height: 48,
             alignment: Alignment::Center,
+            start_button: StartButton::Launcher,
         }
     }
 }
@@ -55,6 +96,16 @@ pub enum Edge {
 pub enum Alignment {
     Left,
     Center,
+}
+
+/// What the start button opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum StartButton {
+    /// MenYou's launcher.
+    Launcher,
+    /// Windows' Start menu.
+    Windows,
 }
 
 /// Smallest and largest bar height in pixels at 100% scaling.
@@ -95,7 +146,31 @@ impl Config {
                 HEIGHT_RANGE.end()
             )));
         }
+        let launcher = Hotkey::parse(&self.launcher.hotkey)
+            .map_err(|e| ConfigError(format!("launcher.hotkey: {e}")))?;
+        let mut taken = vec![launcher];
+        for (i, shortcut) in self.shortcuts.iter().enumerate() {
+            let n = i + 1;
+            let keys = Hotkey::parse(&shortcut.keys)
+                .map_err(|e| ConfigError(format!("shortcut {n}: {e}")))?;
+            if taken.contains(&keys) {
+                return Err(ConfigError(format!(
+                    "shortcut {n}: {keys} is already used by the launcher or another shortcut"
+                )));
+            }
+            taken.push(keys);
+            if shortcut.run.trim().is_empty() {
+                return Err(ConfigError(format!("shortcut {n} has nothing to run")));
+            }
+        }
         Ok(())
+    }
+
+    /// The launcher's shortcut. The config was checked, so it parses.
+    pub fn launcher_hotkey(&self) -> Hotkey {
+        Hotkey::parse(&self.launcher.hotkey)
+            .or_else(|_| Hotkey::parse(DEFAULT_HOTKEY))
+            .expect("the default parses")
     }
 
     /// The text of a new config file: the defaults, with a line that points editors at the schema.
@@ -158,6 +233,33 @@ mod tests {
     }
 
     #[test]
+    fn launcher_and_shortcuts() {
+        let config = Config::from_yaml(
+            "launcher:\n  hotkey: win+shift+space\nshortcuts:\n  - keys: ctrl+alt+t\n    run: command:lock\nbar:\n  start_button: windows\n",
+        )
+        .unwrap();
+        assert_eq!(config.launcher_hotkey().to_string(), "win+shift+space");
+        assert_eq!(config.shortcuts[0].run, "command:lock");
+        assert_eq!(config.bar.start_button, StartButton::Windows);
+        assert_eq!(
+            Config::default().launcher_hotkey().to_string(),
+            DEFAULT_HOTKEY
+        );
+    }
+
+    #[test]
+    fn bad_or_clashing_shortcuts_are_errors() {
+        let bad = Config::from_yaml("launcher:\n  hotkey: space\n").unwrap_err();
+        assert!(bad.to_string().contains("launcher.hotkey"), "{bad}");
+        let clash =
+            Config::from_yaml("shortcuts:\n  - keys: Ctrl+Alt+Space\n    run: notepad.exe\n")
+                .unwrap_err();
+        assert!(clash.to_string().contains("already used"), "{clash}");
+        assert!(Config::from_yaml("shortcuts:\n  - keys: ctrl+alt+n\n    run: ''\n").is_err());
+        assert!(Config::from_yaml("shortcuts:\n  - keys: ctrl+alt+n\n").is_err());
+    }
+
+    #[test]
     fn default_file_parses_back_to_defaults() {
         assert_eq!(
             Config::from_yaml(&Config::default_file()).unwrap(),
@@ -176,6 +278,10 @@ mod tests {
             "bottom",
             "center",
             "pinned",
+            "launcher",
+            "hotkey",
+            "shortcuts",
+            "start_button",
         ] {
             assert!(schema.contains(key), "{key} missing from schema");
         }

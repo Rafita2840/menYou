@@ -8,7 +8,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 use menyou_core::apps::{Click, same_app};
-use menyou_core::config::{self, Config};
+use menyou_core::config::{self, Config, StartButton};
+use menyou_core::hotkey::Hotkey;
 use menyou_core::layout::{Item, Placed};
 use menyou_core::tray::{Area, Icon, parse};
 use menyou_render::{Renderer, Surface, Tint, accent_color, transparency_enabled};
@@ -29,7 +30,8 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_SHIFT,
+    GetKeyState, HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, TME_LEAVE, TRACKMOUSEEVENT,
+    TrackMouseEvent, UnregisterHotKey, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
@@ -45,7 +47,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
-use windows::Win32::UI::WindowsAndMessaging::{CS_DBLCLKS, WM_COPYDATA};
+use windows::Win32::UI::WindowsAndMessaging::{CS_DBLCLKS, WM_COPYDATA, WM_HOTKEY};
 
 use crate::apps::Apps;
 use crate::scene::{self, Clock, View};
@@ -68,6 +70,13 @@ const WM_CONFIG: u32 = WM_APP + 3;
 const WM_WINDOWS: u32 = WM_APP + 4;
 /// The icon thread has icons ready.
 const WM_ICONS: u32 = WM_APP + 5;
+/// The launcher's worker rebuilt its index.
+const WM_LAUNCHER_INDEX: u32 = WM_APP + 6;
+/// The launcher's worker loaded icons.
+const WM_LAUNCHER_ICONS: u32 = WM_APP + 7;
+/// `RegisterHotKey` ids: the launcher's, and the first of the `shortcuts`.
+const HOTKEY_LAUNCHER: i32 = 1;
+const HOTKEY_SHORTCUTS: i32 = 100;
 /// Lists the windows once a burst of events settles.
 const TIMER_APPS: usize = 1;
 const SETTLE_MS: u32 = 40;
@@ -135,6 +144,23 @@ thread_local! {
     static EXPLORER_THREAD: Cell<Option<u32>> = const { Cell::new(None) };
     /// A double click on a tray icon was sent; the button-up after it is not a click.
     static SKIP_UP: Cell<bool> = const { Cell::new(false) };
+    /// How many `shortcuts` are registered as hotkeys.
+    static SHORTCUTS: Cell<i32> = const { Cell::new(0) };
+}
+
+/// Runs `f` with the compositor, if there is one.
+pub(crate) fn with_renderer<T>(f: impl FnOnce(Option<&Renderer>) -> T) -> T {
+    RENDERER.with_borrow(|r| f(r.as_ref()))
+}
+
+/// Whether windows show glass (Windows' transparency effects are on).
+pub(crate) fn glass() -> bool {
+    GLASS.get()
+}
+
+/// Windows' accent colour, `0xRRGGBB`.
+pub(crate) fn accent() -> u32 {
+    ACCENT.get()
 }
 
 /// Starts MenYou and runs until it quits. Returns the process exit code.
@@ -216,6 +242,8 @@ pub fn run(config_path: PathBuf) -> i32 {
     SHELL_MESSAGE.set(watch.shell_message());
     WATCH.set(Some(watch));
     tick_clock();
+    crate::launcher::init(control, WM_LAUNCHER_INDEX, WM_LAUNCHER_ICONS, &config_path);
+    register_hotkeys();
 
     taskbar::hide();
     build_bars(instance);
@@ -231,6 +259,7 @@ pub fn run(config_path: PathBuf) -> i32 {
     // WM_CLOSE already restored; this covers a quit message from anywhere else.
     WATCH.take();
     TRAY_HOOK.take();
+    crate::launcher::release();
     destroy_bars();
     if taskbar::left_hidden() {
         taskbar::restore();
@@ -294,8 +323,21 @@ fn create_windows_classes(instance: HINSTANCE) -> windows::core::Result<()> {
         ),
         ..Default::default()
     };
+    let launcher = WNDCLASSW {
+        lpfnWndProc: Some(crate::launcher::proc),
+        hInstance: instance,
+        lpszClassName: crate::launcher::CLASS,
+        hCursor: cursor,
+        hbrBackground: HBRUSH(
+            unsafe { CreateSolidBrush(windows::Win32::Foundation::COLORREF(BAR_COLOR)) }.0,
+        ),
+        ..Default::default()
+    };
     unsafe {
-        if RegisterClassW(&control) == 0 || RegisterClassW(&bar) == 0 || RegisterClassW(&host) == 0
+        if RegisterClassW(&control) == 0
+            || RegisterClassW(&bar) == 0
+            || RegisterClassW(&host) == 0
+            || RegisterClassW(&launcher) == 0
         {
             return Err(windows::core::Error::from_thread());
         }
@@ -515,7 +557,9 @@ fn after_apps_changed() {
                 if let Some(painter) = r.as_ref().and_then(Renderer::painter) {
                     TRAY.with_borrow(|area| {
                         painter.retain_bitmaps(|key| {
-                            apps.needs(key) || area.icons.iter().any(|i| i.key.text() == key)
+                            key.starts_with(crate::launcher::ICON_PREFIX)
+                                || apps.needs(key)
+                                || area.icons.iter().any(|i| i.key.text() == key)
                         });
                     });
                 }
@@ -590,6 +634,30 @@ unsafe extern "system" fn control_proc(
         }
         WM_WINDOWS => {
             apps_soon();
+            LRESULT(0)
+        }
+        WM_HOTKEY => {
+            let id = wparam.0 as i32;
+            if id == HOTKEY_LAUNCHER {
+                crate::launcher::toggle();
+            } else if id >= HOTKEY_SHORTCUTS {
+                let run = CONFIG.with_borrow(|c| {
+                    c.shortcuts
+                        .get((id - HOTKEY_SHORTCUTS) as usize)
+                        .map(|s| s.run.clone())
+                });
+                if let Some(run) = run {
+                    crate::launcher::run_shortcut(&run);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_LAUNCHER_INDEX => {
+            crate::launcher::on_index();
+            LRESULT(0)
+        }
+        WM_LAUNCHER_ICONS => {
+            crate::launcher::on_icons();
             LRESULT(0)
         }
         WM_ICONS => {
@@ -691,6 +759,7 @@ unsafe extern "system" fn control_proc(
             CONTROL_RAW.store(0, Ordering::Release);
             WATCH.take();
             TRAY_HOOK.take();
+            crate::launcher::close();
             destroy_bars();
             taskbar::restore();
             unsafe {
@@ -721,6 +790,9 @@ fn apply_config(new: Config) {
             }
         });
         after_apps_changed();
+    }
+    if old.launcher != new.launcher || old.shortcuts != new.shortcuts {
+        register_hotkeys();
     }
     if old.bar != new.bar {
         rebuild();
@@ -804,7 +876,13 @@ unsafe extern "system" fn bar_proc(
             let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
             match item_at(hwnd, x_of(lparam)) {
                 Some(Item::Tray(i)) => press_tray(i, Press::Left),
-                Some(Item::Start) => launch::open_start(),
+                Some(Item::Start) => {
+                    if CONFIG.with_borrow(|c| c.bar.start_button) == StartButton::Launcher {
+                        crate::launcher::toggle();
+                    } else {
+                        launch::open_start();
+                    }
+                }
                 Some(Item::Clock) => launch::open_notifications(),
                 Some(Item::App(i)) if shift => open_new(i),
                 Some(Item::App(i)) => click_app(i),
@@ -956,6 +1034,53 @@ fn show_menu(hwnd: HWND, fill: impl FnOnce(HMENU)) -> usize {
         let _ = DestroyMenu(menu);
         chosen.0 as usize
     }
+}
+
+/// Registers the launcher's shortcut and the `shortcuts` with Windows, replacing
+/// the ones registered before. A shortcut another app holds is logged, and the
+/// launcher shows it when opened from the start button.
+fn register_hotkeys() {
+    let control = CONTROL.get();
+    unsafe {
+        let _ = UnregisterHotKey(Some(control), HOTKEY_LAUNCHER);
+        for i in 0..SHORTCUTS.get() {
+            let _ = UnregisterHotKey(Some(control), HOTKEY_SHORTCUTS + i);
+        }
+    }
+    let (launcher, shortcuts) = CONFIG.with_borrow(|c| (c.launcher_hotkey(), c.shortcuts.clone()));
+    let register = |id: i32, key: Hotkey| unsafe {
+        RegisterHotKey(
+            Some(control),
+            id,
+            HOT_KEY_MODIFIERS(key.modifiers) | MOD_NOREPEAT,
+            key.key,
+        )
+    };
+    let problem = match register(HOTKEY_LAUNCHER, launcher) {
+        Ok(()) => {
+            log::info!("launcher shortcut: {launcher}");
+            None
+        }
+        Err(e) => {
+            log::warn!("the launcher shortcut {launcher} is taken by another app: {e}");
+            Some(format!(
+                "{launcher} is taken by another app. Pick another in launcher.hotkey."
+            ))
+        }
+    };
+    crate::launcher::set_hotkey_problem(problem);
+    for (i, shortcut) in shortcuts.iter().enumerate() {
+        let Ok(keys) = Hotkey::parse(&shortcut.keys) else {
+            continue;
+        };
+        if let Err(e) = register(HOTKEY_SHORTCUTS + i as i32, keys) {
+            log::warn!(
+                "the shortcut {keys} for {} is taken by another app: {e}",
+                shortcut.run
+            );
+        }
+    }
+    SHORTCUTS.set(shortcuts.len() as i32);
 }
 
 /// Ctrl+C or closing the console (debug builds): quit cleanly so the taskbar comes back.
