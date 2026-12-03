@@ -25,15 +25,19 @@ The name plays on *menu*, with the **U** standing for **you**: every part of the
 
 If MenYou exits or crashes, the Windows taskbar always comes back. If it ever doesn't, run `menyou --restore-taskbar`, or restart "Windows Explorer" from Task Manager.
 
+![The MenYou bar: start button, apps, tray and clock](docs/images/bar-phase1.png)
+
 ## Resource use
 
-Measured with [`tools/perf.ps1`](tools/perf.ps1) on a release build, idle, 2 monitors, 12 logical processors (Phase 0, 2026-12-03):
+Measured with [`tools/perf.ps1`](tools/perf.ps1) on a release build, idle, 2 monitors, 12 logical processors (Phase 1, 2026-12-03: start button, apps, clock and tray on each bar):
 
 | Process | Private memory | CPU |
 |---|---|---|
-| `menyou` (glass bar on each monitor) | 1.6 MB | 0.000% |
-| watchdog | 1.0 MB | 0.000% |
-| **Total** | **2.6 MB** | **0.000%** |
+| `menyou` (bar on each monitor) | 12.0 MB | 0.000% |
+| watchdog | 1.1 MB | 0.000% |
+| **Total** | **13.1 MB** | **0.000%** |
+
+Phase 0's empty glass bars used 2.6 MB in total; most of the difference is Direct2D and the software Direct3D device that draw icons and text.
 
 The budget is under 30 MB and 0.1% CPU (D6).
 
