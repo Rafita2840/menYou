@@ -19,6 +19,7 @@ mod watchdog;
 use args::Command;
 
 fn main() {
+    attach_terminal();
     let args = match args::parse(std::env::args().skip(1)) {
         Ok(args) => args,
         Err(message) => {
@@ -61,3 +62,20 @@ fn run(_: args::Args) -> i32 {
     eprintln!("MenYou runs on Windows 11 only.");
     1
 }
+
+/// Release builds are GUI programs with no console of their own, so Ctrl+C in the terminal
+/// that started them would never arrive, and `--help` or `--quit` would print nothing.
+/// Join that terminal's console when there is one; started from Explorer there is none
+/// and this does nothing.
+#[cfg(windows)]
+fn attach_terminal() {
+    if !cfg!(debug_assertions) {
+        use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+        unsafe {
+            let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn attach_terminal() {}
