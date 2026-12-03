@@ -1,7 +1,7 @@
 //! The open app windows, as the taskbar would list them, kept current by shell
 //! and window events, and the things a click does to them (T10).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use menyou_core::apps::{Facts, is_app};
@@ -107,9 +107,25 @@ fn cloaked(window: HWND) -> bool {
 }
 
 thread_local! {
-    static DESKTOPS: Option<IVirtualDesktopManager> =
-        // SAFETY: plain COM creation on a thread with COM initialized.
-        unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL) }.ok();
+    /// Explorer's virtual desktop manager, a proxy to another process; made when
+    /// first needed and let go by [`release`].
+    static DESKTOPS: RefCell<Option<IVirtualDesktopManager>> = const { RefCell::new(None) };
+}
+
+fn desktops() -> Option<IVirtualDesktopManager> {
+    DESKTOPS.with_borrow_mut(|d| {
+        if d.is_none() {
+            // SAFETY: plain COM creation on a thread with COM initialized.
+            *d = unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL) }.ok();
+        }
+        d.clone()
+    })
+}
+
+/// Lets go of the COM objects this thread holds. Call before the thread leaves COM:
+/// released later, inside the process's exit, a proxy to Explorer can wait forever.
+pub fn release() {
+    DESKTOPS.take();
 }
 
 /// The app windows, front to back, leaving out this process's own.
@@ -159,7 +175,8 @@ fn found(window: HWND, own: u32, paths: &mut HashMap<u32, String>) -> Option<Fou
             .clone();
         let name = path.rsplit('\\').next().unwrap_or_default().to_owned();
         let cloaked = cloaked(window);
-        let desktop = DESKTOPS.with(|d| d.as_ref().map(|d| d.GetWindowDesktopId(window)));
+        let manager = desktops();
+        let desktop = manager.as_ref().map(|d| d.GetWindowDesktopId(window));
         let on_no_desktop = cloaked
             && name.eq_ignore_ascii_case("ApplicationFrameHost.exe")
             && match &desktop {
@@ -167,11 +184,10 @@ fn found(window: HWND, own: u32, paths: &mut HashMap<u32, String>) -> Option<Fou
                 _ => true,
             };
         // Like the taskbar's default, windows on other virtual desktops are left out.
-        let elsewhere = DESKTOPS.with(|d| {
-            d.as_ref()
-                .and_then(|d| d.IsWindowOnCurrentVirtualDesktop(window).ok())
-                .is_some_and(|here| !here.as_bool())
-        });
+        let elsewhere = manager
+            .as_ref()
+            .and_then(|d| d.IsWindowOnCurrentVirtualDesktop(window).ok())
+            .is_some_and(|here| !here.as_bool());
         if elsewhere && !on_no_desktop {
             return None;
         }

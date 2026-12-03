@@ -21,10 +21,10 @@ use windows::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{CreateSolidBrush, HBRUSH};
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{CreateMutexW, GetCurrentProcess, TerminateProcess};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
@@ -240,7 +240,17 @@ pub fn run(config_path: PathBuf) -> i32 {
     // after Windows has stopped the device's worker threads, and the exit never ends.
     APPS.take();
     RENDERER.take();
+    shell_apps::release();
+    unsafe { CoUninitialize() };
     log::info!("MenYou stopped");
+    log::logger().flush();
+    // Everything is saved and the taskbar is back. Leave without the process-exit
+    // cleanup of the system libraries MenYou loaded (Direct3D, COM, the shell): if
+    // one of them waits on a thread Windows has already stopped, the exit never ends
+    // and the terminal that started MenYou hangs.
+    unsafe {
+        let _ = TerminateProcess(GetCurrentProcess(), 0);
+    }
     0
 }
 
