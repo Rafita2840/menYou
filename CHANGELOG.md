@@ -13,3 +13,7 @@ All notable changes to MenYou are listed here. The format follows [Keep a Change
 - Config file created on first run and applied live when saved, with a JSON Schema for editors (`config.schema.json`, `--print-schema`) and `--config <file>` / `MENYOU_CONFIG`.
 - Start button, running apps grouped by app (active and flashing states, click to focus or minimize, middle-click or Shift+click for a new window), pinned apps (`pinned` in the config, Pin and Unpin from the right-click menu), and a clock in your own Windows formats. Icons and text drawn with Direct2D and DirectWrite, only when they change.
 - System tray: other apps' notification icons on the bar, through MenYou's own read-only hook in Explorer (`menyou_trayhook.dll`, D11), with left, right, middle and double clicks passed to the app.
+
+### Fixed
+
+- Ctrl+C in the terminal that started a release build now quits MenYou and restores the taskbar, and `--help` / `--quit` print their output there.
