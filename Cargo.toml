@@ -9,6 +9,7 @@ members = [
     "crates/menyou-ext",
     "crates/menyou-ipc",
     "crates/menyou-settings",
+    "crates/menyou-trayhook",
 ]
 
 [workspace.package]

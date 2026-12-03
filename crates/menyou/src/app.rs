@@ -10,10 +10,12 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use menyou_core::apps::{Click, same_app};
 use menyou_core::config::{self, Config};
 use menyou_core::layout::{Item, Placed};
+use menyou_core::tray::{Area, Icon, parse};
 use menyou_render::{Renderer, Surface, Tint, accent_color, transparency_enabled};
 use menyou_shell::appbar::{self, Edge};
 use menyou_shell::apps as shell_apps;
 use menyou_shell::monitors::{self, Monitor};
+use menyou_shell::tray::{self, Press};
 use menyou_shell::{clock, launch, taskbar};
 use windows::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM,
@@ -36,12 +38,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SW_SHOWNA, SWP_NOACTIVATE,
     SetCoalescableTimer, SetForegroundWindow, SetWindowPos, ShowWindow, TPM_BOTTOMALIGN,
     TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE,
-    WM_MOUSEMOVE, WM_NULL, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMECHANGE,
-    WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_MBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE,
+    WM_TIMECHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
+
+use windows::Win32::UI::WindowsAndMessaging::{CS_DBLCLKS, WM_COPYDATA};
 
 use crate::apps::Apps;
 use crate::scene::{self, Clock, View};
@@ -49,6 +53,9 @@ use crate::scene::{self, Clock, View};
 /// `WM_MOUSELEAVE` (in the Controls part of the Windows API).
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const CONTROL_CLASS: PCWSTR = w!("MenYou.Control");
+/// Settles a burst of tray changes (animated icons) into one redraw.
+const TIMER_TRAY: usize = 3;
+const TRAY_SETTLE_MS: u32 = 150;
 const BAR_CLASS: PCWSTR = w!("MenYou.Bar");
 /// The shell's app bar notifications, sent to each bar.
 const WM_APPBAR: u32 = WM_APP + 1;
@@ -116,6 +123,18 @@ thread_local! {
     static SHELL_MESSAGE: Cell<u32> = const { Cell::new(0) };
     static CLOCK: RefCell<Clock> = RefCell::new(Clock::default());
     static APPS_PENDING: Cell<bool> = const { Cell::new(false) };
+    /// The tray icons as apps described them, and the hook that copies their messages.
+    static TRAY: RefCell<Area> = RefCell::new(Area::default());
+    static TRAY_HOOK: RefCell<Option<tray::Hook>> = const { RefCell::new(None) };
+    static TRAY_HOST: Cell<HWND> = Cell::new(HWND::default());
+    /// The size tray icons are read at: the largest any bar shows.
+    static TRAY_SIDE: Cell<u32> = const { Cell::new(16) };
+    static TRAY_PENDING: Cell<bool> = const { Cell::new(false) };
+    /// Explorer's taskbar thread when the bars were built, to tell a real Explorer
+    /// restart from apps asking for tray icons with the same broadcast.
+    static EXPLORER_THREAD: Cell<Option<u32>> = const { Cell::new(None) };
+    /// A double click on a tray icon was sent; the button-up after it is not a click.
+    static SKIP_UP: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Starts MenYou and runs until it quits. Returns the process exit code.
@@ -164,6 +183,10 @@ pub fn run(config_path: PathBuf) -> i32 {
     };
     CONTROL.set(control);
     CONTROL_RAW.store(control.0 as isize, Ordering::Release);
+    match create_hidden(instance, tray::HOST_CLASS) {
+        Ok(host) => TRAY_HOST.set(host),
+        Err(e) => log::warn!("no tray: {e}"),
+    }
     log::info!("config: {}", config_path.display());
     CONFIG.set(crate::config_file::load_or_create(&config_path));
     CONFIG_PATH.set(config_path.clone());
@@ -196,6 +219,7 @@ pub fn run(config_path: PathBuf) -> i32 {
 
     taskbar::hide();
     build_bars(instance);
+    start_tray();
 
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
@@ -206,6 +230,7 @@ pub fn run(config_path: PathBuf) -> i32 {
     }
     // WM_CLOSE already restored; this covers a quit message from anywhere else.
     WATCH.take();
+    TRAY_HOOK.take();
     destroy_bars();
     if taskbar::left_hidden() {
         taskbar::restore();
@@ -236,18 +261,27 @@ fn create_windows_classes(instance: HINSTANCE) -> windows::core::Result<()> {
         lpszClassName: CONTROL_CLASS,
         ..Default::default()
     };
+    let host = WNDCLASSW {
+        lpfnWndProc: Some(tray_proc),
+        hInstance: instance,
+        lpszClassName: tray::HOST_CLASS,
+        ..Default::default()
+    };
     let bar = WNDCLASSW {
         lpfnWndProc: Some(bar_proc),
         hInstance: instance,
         lpszClassName: BAR_CLASS,
         hCursor: cursor,
+        // Tray icons tell a double click from two clicks.
+        style: CS_DBLCLKS,
         hbrBackground: HBRUSH(
             unsafe { CreateSolidBrush(windows::Win32::Foundation::COLORREF(BAR_COLOR)) }.0,
         ),
         ..Default::default()
     };
     unsafe {
-        if RegisterClassW(&control) == 0 || RegisterClassW(&bar) == 0 {
+        if RegisterClassW(&control) == 0 || RegisterClassW(&bar) == 0 || RegisterClassW(&host) == 0
+        {
             return Err(windows::core::Error::from_thread());
         }
     }
@@ -257,10 +291,15 @@ fn create_windows_classes(instance: HINSTANCE) -> windows::core::Result<()> {
 /// A hidden top-level window (not message-only, so it gets broadcasts such as
 /// `TaskbarCreated`, display changes and the end of the session).
 fn create_control(instance: HINSTANCE) -> windows::core::Result<HWND> {
+    create_hidden(instance, CONTROL_CLASS)
+}
+
+/// A hidden top-level window of `class`; top-level so `FindWindow` finds it.
+fn create_hidden(instance: HINSTANCE, class: PCWSTR) -> windows::core::Result<HWND> {
     unsafe {
         CreateWindowExW(
             WS_EX_TOOLWINDOW,
-            CONTROL_CLASS,
+            class,
             w!("MenYou"),
             WS_POPUP,
             0,
@@ -343,7 +382,15 @@ fn build_bars(instance: HINSTANCE) {
         bars.push(bar);
     }
     log::info!("{} bar(s) on {:?} edge", bars.len(), edge());
+    let height = CONFIG.with_borrow(|c| c.bar.height);
+    let largest = bars
+        .iter()
+        .map(|b| b.monitor.scale(height))
+        .max()
+        .unwrap_or(48);
+    TRAY_SIDE.set(scene::tray_side(largest));
     BARS.set(bars);
+    EXPLORER_THREAD.set(tray::explorer_thread());
     paint_all();
 }
 
@@ -386,6 +433,7 @@ fn paint(bar: &Bar) {
             let (Some(renderer), Some(surface)) = (renderer.as_ref(), bar.surface.as_ref()) else {
                 return;
             };
+            let tray_keys: Vec<String> = tray_visible().iter().map(|i| i.key.text()).collect();
             CLOCK.with_borrow(|clock| {
                 let view = View {
                     alignment: CONFIG.with_borrow(|c| c.bar.alignment),
@@ -393,6 +441,7 @@ fn paint(bar: &Bar) {
                     hover: bar.hover.get(),
                     clock,
                     accent: ACCENT.get(),
+                    tray: &tray_keys,
                 };
                 let placed = scene::paint(renderer, surface, width, height, &view);
                 bar.placed.replace(placed);
@@ -449,7 +498,11 @@ fn after_apps_changed() {
             apps.forget_unused();
             RENDERER.with_borrow(|r| {
                 if let Some(painter) = r.as_ref().and_then(Renderer::painter) {
-                    painter.retain_bitmaps(|key| apps.needs(key));
+                    TRAY.with_borrow(|area| {
+                        painter.retain_bitmaps(|key| {
+                            apps.needs(key) || area.icons.iter().any(|i| i.key.text() == key)
+                        });
+                    });
                 }
             });
         }
@@ -480,10 +533,16 @@ unsafe extern "system" fn control_proc(
 ) -> LRESULT {
     match msg {
         m if m != 0 && m == TASKBAR_CREATED.get() => {
-            // Explorer restarted: its new taskbar is visible and our app bars are gone.
-            log::info!("Explorer restarted");
-            taskbar::hide();
-            rebuild();
+            // The same broadcast is how tray hosts (ours, nutch's) ask apps for their
+            // icons; only a new taskbar thread means Explorer restarted.
+            let now = tray::explorer_thread();
+            if now.is_some() && now != EXPLORER_THREAD.get() {
+                // Its new taskbar is visible and our app bars are gone.
+                log::info!("Explorer restarted");
+                taskbar::hide();
+                rebuild();
+                start_tray();
+            }
             LRESULT(0)
         }
         m if m != 0 && m == SHELL_MESSAGE.get() => {
@@ -543,6 +602,14 @@ unsafe extern "system" fn control_proc(
             }
             APPS_PENDING.set(false);
             refresh_apps();
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_TRAY => {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), TIMER_TRAY);
+            }
+            TRAY_PENDING.set(false);
+            after_apps_changed();
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == TIMER_CLOCK => {
@@ -608,6 +675,7 @@ unsafe extern "system" fn control_proc(
             log::info!("quitting");
             CONTROL_RAW.store(0, Ordering::Release);
             WATCH.take();
+            TRAY_HOOK.take();
             destroy_bars();
             taskbar::restore();
             unsafe {
@@ -707,9 +775,20 @@ unsafe extern "system" fn bar_proc(
             });
             LRESULT(0)
         }
+        WM_LBUTTONDBLCLK => {
+            if let Some(Item::Tray(i)) = item_at(hwnd, x_of(lparam)) {
+                press_tray(i, Press::Double);
+                SKIP_UP.set(true);
+            }
+            LRESULT(0)
+        }
         WM_LBUTTONUP => {
+            if SKIP_UP.replace(false) {
+                return LRESULT(0);
+            }
             let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
             match item_at(hwnd, x_of(lparam)) {
+                Some(Item::Tray(i)) => press_tray(i, Press::Left),
                 Some(Item::Start) => launch::open_start(),
                 Some(Item::Clock) => launch::open_notifications(),
                 Some(Item::App(i)) if shift => open_new(i),
@@ -719,14 +798,17 @@ unsafe extern "system" fn bar_proc(
             LRESULT(0)
         }
         WM_MBUTTONUP => {
-            if let Some(Item::App(i)) = item_at(hwnd, x_of(lparam)) {
-                open_new(i);
+            match item_at(hwnd, x_of(lparam)) {
+                Some(Item::App(i)) => open_new(i),
+                Some(Item::Tray(i)) => press_tray(i, Press::Middle),
+                _ => {}
             }
             LRESULT(0)
         }
         WM_RBUTTONUP => {
             match item_at(hwnd, x_of(lparam)) {
                 Some(Item::App(i)) => app_menu(hwnd, i),
+                Some(Item::Tray(i)) => press_tray(i, Press::Right),
                 _ => {
                     if bar_menu(hwnd) == MENU_QUIT {
                         post_control(WM_CLOSE);
@@ -867,4 +949,106 @@ unsafe extern "system" fn on_console_close(_: u32) -> BOOL {
         let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
     true.into()
+}
+
+/// Hooks Explorer's tray (again, after Explorer restarts). Without the hook library
+/// the bar simply shows no tray.
+fn start_tray() {
+    TRAY_HOOK.take();
+    TRAY.set(Area::default());
+    if TRAY_HOST.get().is_invalid() {
+        return;
+    }
+    match tray::Hook::install() {
+        Ok(hook) => {
+            log::info!("tray hooked");
+            TRAY_HOOK.set(Some(hook));
+        }
+        Err(e) => log::warn!("no tray icons: {e}"),
+    }
+}
+
+/// The tray icons to show: not hidden by their app, with a picture, and whose app
+/// still runs.
+fn tray_visible() -> Vec<Icon> {
+    TRAY.with_borrow(|area| {
+        area.icons
+            .iter()
+            .filter(|i| !i.hidden && i.image && tray::alive(i))
+            .cloned()
+            .collect()
+    })
+}
+
+fn press_tray(i: usize, press: Press) {
+    if let Some(icon) = tray_visible().get(i) {
+        tray::press(icon, press);
+    }
+}
+
+/// Receives the hook's copies of the apps' tray messages.
+unsafe extern "system" fn tray_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if msg == WM_COPYDATA {
+        // SAFETY: this is the lParam of the WM_COPYDATA being handled.
+        let Some(data) = (unsafe { tray::copied(lparam) }) else {
+            return LRESULT(0);
+        };
+        let Some(update) = parse(data) else {
+            return LRESULT(1);
+        };
+        // The icon handle is only valid now, so its picture is read now.
+        let side = TRAY_SIDE.get();
+        let key = TRAY.with_borrow(|area| {
+            let probe = Icon {
+                key: update.guid.map_or(
+                    menyou_core::tray::Key::Window(update.window, update.id),
+                    menyou_core::tray::Key::Guid,
+                ),
+                window: update.window,
+                id: update.id,
+                callback: 0,
+                version: 0,
+                tip: String::new(),
+                hidden: false,
+                image: false,
+                app: String::new(),
+            };
+            // An app that restarted keeps its GUID; the key follows the GUID.
+            area.icons
+                .iter()
+                .find(|i| {
+                    i.key == probe.key
+                        || (update.guid.is_none() && i.window == update.window && i.id == update.id)
+                })
+                .map_or(probe.key, |i| i.key)
+                .text()
+        });
+        let image = update
+            .icon
+            .and_then(|icon| tray::picture(icon, side))
+            .is_some_and(|pixels| {
+                RENDERER.with_borrow(|r| {
+                    r.as_ref()
+                        .and_then(Renderer::painter)
+                        .is_some_and(|p| p.add_bitmap(&key, &pixels).is_ok())
+                })
+            });
+        let changed = TRAY.with_borrow_mut(|area| area.apply(&update, image));
+        if changed && !TRAY_PENDING.replace(true) {
+            let set = unsafe {
+                SetCoalescableTimer(Some(CONTROL.get()), TIMER_TRAY, TRAY_SETTLE_MS, None, 0)
+            };
+            if set == 0 {
+                TRAY_PENDING.set(false);
+                after_apps_changed();
+            }
+        }
+        return LRESULT(1);
+    }
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }

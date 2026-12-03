@@ -22,6 +22,8 @@ pub struct View<'a> {
     pub hover: Option<Item>,
     pub clock: &'a Clock,
     pub accent: u32,
+    /// The bitmap keys of the tray icons to show, in order.
+    pub tray: &'a [String],
 }
 
 const WHITE: u32 = 0xFFFFFF;
@@ -39,6 +41,8 @@ struct Metrics {
     unit: f32,
     slot: i32,
     icon: u32,
+    tray_slot: i32,
+    tray_icon: u32,
     font: f32,
 }
 
@@ -49,6 +53,8 @@ impl Metrics {
             unit,
             slot: (44.0 * unit).round() as i32,
             icon: (24.0 * unit).round().max(8.0) as u32,
+            tray_slot: (32.0 * unit).round() as i32,
+            tray_icon: (16.0 * unit).round().max(8.0) as u32,
             font: 12.0 * unit,
         }
     }
@@ -61,6 +67,11 @@ impl Metrics {
 /// The icon size for a bar of this height, which icons are loaded at.
 pub fn icon_side(height: i32) -> u32 {
     Metrics::new(height).icon
+}
+
+/// The tray icon size for a bar of this height.
+pub fn tray_side(height: i32) -> u32 {
+    Metrics::new(height).tray_icon
 }
 
 /// Lays out and draws a bar `width` by `height` pixels. Returns where each item is,
@@ -83,11 +94,11 @@ pub fn paint(
     let sizes = Sizes {
         width,
         slot: m.slot,
-        tray_slot: m.slot,
+        tray_slot: m.tray_slot,
         clock: (clock_text + m.u(24.0)).ceil() as i32,
         margin: m.u(6.0) as i32,
     };
-    let placed = layout::layout(sizes, view.alignment, view.slots.len(), 0);
+    let placed = layout::layout(sizes, view.alignment, view.slots.len(), view.tray.len());
 
     let keys: Vec<String> = view
         .slots
@@ -168,7 +179,27 @@ pub fn paint(
                     });
                 }
             }
-            Item::Tray(_) => {}
+            Item::Tray(i) => {
+                if hovered {
+                    let side = m.u(32.0).min(p.width as f32);
+                    shapes.push(Shape::Rect {
+                        x: p.x as f32 + (p.width as f32 - side) / 2.0,
+                        y: (h - side) / 2.0,
+                        w: side,
+                        h: side,
+                        radius: m.u(4.0),
+                        color: HOVER,
+                    });
+                }
+                let side = m.tray_icon as f32;
+                shapes.push(Shape::Bitmap {
+                    x: p.x as f32 + ((p.width as f32 - side) / 2.0).round(),
+                    y: ((h - side) / 2.0).round(),
+                    w: side,
+                    h: side,
+                    key: &view.tray[i],
+                });
+            }
             Item::Clock => {
                 if hovered {
                     highlight(&mut shapes, p, HOVER);

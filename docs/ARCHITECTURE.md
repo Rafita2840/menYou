@@ -21,6 +21,7 @@ nutch ◄──► nutch link: hook client (port 18923) and \\.\pipe\menyou
 | `menyou-ext` | Script commands, later the plugin host | Some |
 | `menyou-ipc` | The named pipe protocol and a client library | Some |
 | `menyou-settings` | The settings app (separate process) | Yes |
+| `menyou-trayhook` | The tray hook library Explorer loads (D11): copies tray messages, nothing else | Yes |
 
 ## Windows APIs per feature
 
@@ -33,7 +34,7 @@ nutch ◄──► nutch link: hook client (port 18923) and \\.\pipe\menyou
 | Launching | `ShellExecuteEx`: a path as is, an AppUserModelID as `shell:AppsFolder\<id>` (packaged apps too) | |
 | Start button | The Windows key through `SendInput` | Opens Windows' Start menu; the launcher comes in Phase 2 |
 | Clock | `GetTimeFormatEx` / `GetDateFormatEx` with the user's formats | One-shot coalescable timer aimed at the next minute; also `WM_TIMECHANGE`, `WM_SETTINGCHANGE` and resume |
-| Tray | `menyou-trayhook` in Explorer (D11) | Phase 1, T14 |
+| Tray | `menyou_trayhook.dll`, a `WH_CALLWNDPROC` hook on Explorer's taskbar thread, copies `Shell_NotifyIcon`'s `WM_COPYDATA` to the hidden `MenYou.TrayHost` window; `TaskbarCreated` broadcast gathers icons already there; clicks go to the app with `SendNotifyMessage` (D11) | Read-only, like nutch's hook, so both run side by side. Pictures are read while the message is handled; redraws settle 150 ms. No library next to `menyou.exe`: no tray, and a log line |
 | Hover previews | `DwmRegisterThumbnail` | DWM draws them; no app work per frame |
 | Hotkeys | `RegisterHotKey` | Report clashes instead of failing silently |
 | App index | Start menu folders (`.lnk`), `shell:AppsFolder` | Built on a worker thread; kept current by folder watching |

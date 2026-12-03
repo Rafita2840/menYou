@@ -18,3 +18,5 @@ pub mod launch;
 pub mod monitors;
 #[cfg(windows)]
 pub mod taskbar;
+#[cfg(windows)]
+pub mod tray;
