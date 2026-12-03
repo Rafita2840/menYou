@@ -31,7 +31,7 @@ If MenYou exits or crashes, the Windows taskbar always comes back. If it ever do
 
 ## Resource use
 
-Measured with [`tools/perf.ps1`](tools/perf.ps1) on a release build, idle, 2 monitors, 12 logical processors (Phase 2, 2026-12-03: bars with start button, apps, tray and clock; launcher opened and closed once):
+Measured with [`tools/perf.ps1`](tools/perf.ps1) on a release build, idle, 2 monitors, 12 logical processors (Phase 2, 2026-12-03: bars with start button, apps, tray and clock; measured after using the launcher):
 
 | Process | Private memory | CPU |
 |---|---|---|
