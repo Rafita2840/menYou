@@ -27,17 +27,19 @@ If MenYou exits or crashes, the Windows taskbar always comes back. If it ever do
 
 ![The MenYou bar: start button, apps, tray and clock](docs/images/bar-phase1.png)
 
+![The MenYou launcher: apps found for "intel", and Ask Claude](docs/images/launcher-phase2.png)
+
 ## Resource use
 
-Measured with [`tools/perf.ps1`](tools/perf.ps1) on a release build, idle, 2 monitors, 12 logical processors (Phase 1, 2026-12-03: start button, apps, clock and tray on each bar):
+Measured with [`tools/perf.ps1`](tools/perf.ps1) on a release build, idle, 2 monitors, 12 logical processors (Phase 2, 2026-12-03: bars with start button, apps, tray and clock; launcher opened and closed once):
 
 | Process | Private memory | CPU |
 |---|---|---|
-| `menyou` (bar on each monitor) | 12.0 MB | 0.000% |
+| `menyou` (bars and launcher) | 13.4 MB | 0.000% |
 | watchdog | 1.1 MB | 0.000% |
-| **Total** | **13.1 MB** | **0.000%** |
+| **Total** | **14.4 MB** | **0.000%** |
 
-Phase 0's empty glass bars used 2.6 MB in total; most of the difference is Direct2D and the software Direct3D device that draw icons and text.
+The launcher adds about 1.3 MB idle over Phase 1's 13.1 MB: its index of apps, settings and commands stays in memory so results show at once, while its window, results and icons are dropped when it closes. Phase 0's empty glass bars used 2.6 MB in total; most of the difference is Direct2D and the software Direct3D device that draw icons and text.
 
 The budget is under 30 MB and 0.1% CPU (D6).
 
