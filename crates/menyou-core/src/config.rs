@@ -13,6 +13,9 @@ use serde::{Deserialize, Serialize};
 pub struct Config {
     /// The bar on each monitor.
     pub bar: Bar,
+    /// Apps kept on the bar, in order: each an AppUserModelID (such as
+    /// `Microsoft.WindowsTerminal_8wekyb3d8bbwe!App`) or the path of a program or shortcut.
+    pub pinned: Vec<String>,
 }
 
 /// The bar on each monitor.
@@ -81,6 +84,9 @@ impl Config {
     }
 
     fn check(&self) -> Result<(), ConfigError> {
+        if let Some(i) = self.pinned.iter().position(|p| p.trim().is_empty()) {
+            return Err(ConfigError(format!("pinned item {} is empty", i + 1)));
+        }
         if !HEIGHT_RANGE.contains(&self.bar.height) {
             return Err(ConfigError(format!(
                 "bar.height is {}; it must be between {} and {}",
@@ -145,6 +151,13 @@ mod tests {
     }
 
     #[test]
+    fn pinned_list() {
+        let config = Config::from_yaml("pinned:\n  - 'C:\\x\\a.exe'\n  - App!Id\n").unwrap();
+        assert_eq!(config.pinned, [r"C:\x\a.exe", "App!Id"]);
+        assert!(Config::from_yaml("pinned: ['']\n").is_err());
+    }
+
+    #[test]
     fn default_file_parses_back_to_defaults() {
         assert_eq!(
             Config::from_yaml(&Config::default_file()).unwrap(),
@@ -155,7 +168,15 @@ mod tests {
     #[test]
     fn schema_lists_the_keys() {
         let schema = Config::schema_json();
-        for key in ["bar", "position", "height", "alignment", "bottom", "center"] {
+        for key in [
+            "bar",
+            "position",
+            "height",
+            "alignment",
+            "bottom",
+            "center",
+            "pinned",
+        ] {
             assert!(schema.contains(key), "{key} missing from schema");
         }
     }

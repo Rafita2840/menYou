@@ -1,7 +1,8 @@
 //! MenYou: a customizable taskbar and launcher for Windows 11.
 //!
-//! Phase 0: an empty bar on every monitor that replaces Explorer's taskbar,
-//! and the machinery that always gives the taskbar back (D1, D2).
+//! A bar on every monitor that replaces Explorer's taskbar, with the start button,
+//! the apps and the clock, and the machinery that always gives the taskbar back
+//! (D1, D2).
 
 // Release builds have no console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -12,7 +13,11 @@ mod logger;
 #[cfg(windows)]
 mod app;
 #[cfg(windows)]
+mod apps;
+#[cfg(windows)]
 mod config_file;
+#[cfg(windows)]
+mod scene;
 #[cfg(windows)]
 mod watchdog;
 

@@ -258,6 +258,8 @@ version = "0.0.0"
 name = "menyou-render"
 version = "0.0.0"
 dependencies = [
+ "log",
+ "menyou-core",
  "windows",
  "windows-numerics",
 ]
@@ -271,6 +273,7 @@ name = "menyou-shell"
 version = "0.0.0"
 dependencies = [
  "log",
+ "menyou-core",
  "windows",
 ]
 

@@ -14,6 +14,6 @@ Status: **Decided** is final until a pull request changes it with a reason. **Pe
 | D8 | Config | Decided | YAML at `%USERPROFILE%\.config\menyou\config.yaml` (override with `--config` or `MENYOU_CONFIG`), JSON Schema generated from the Rust types, live reload. |
 | D9 | Extensions | Decided | Script commands first: any executable with a metadata header becomes a launcher command. Sandboxed plugins (likely WebAssembly) come later and get their own decision. |
 | D10 | nutch | Decided | MenYou owns the bottom bar and the launcher; [nutch](https://github.com/fmgoliveira/nutch) owns the top island. MenYou talks to nutch through nutch's loopback hook endpoint and serves a named pipe nutch can use. |
-| D11 | Tray icons | Pending | Who hosts the tray when both MenYou and nutch run: nutch's Explorer hook DLL, a shared crate, or MenYou's own. To agree with the nutch maintainer. |
+| D11 | Tray icons | Decided | MenYou hosts its own tray through `menyou-trayhook`, a small hook DLL in Explorer built like nutch's `nutch-trayhook`: it only watches the tray's messages and copies them to MenYou, and never changes Explorer's windows. Both apps can run their own hook side by side, and neither needs the other. (2026-12-03) |
 | D12 | Launcher hotkey | Pending | Default shortcut. Must not clash with nutch (`Win+Alt+Space`, `Win+Alt+N`) or PowerToys (`Alt+Space`). |
 | D13 | Settings app toolkit | Pending | egui/eframe like nutch, or another toolkit. Decide in Phase 3. |

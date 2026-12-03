@@ -14,6 +14,9 @@ bar:
   position: bottom   # bottom | top
   height: 48         # px at 100% scaling, 24 to 128
   alignment: center  # left | center
+pinned:
+  - Microsoft.WindowsTerminal_8wekyb3d8bbwe!App
+  - C:\Program Files\Mozilla Firefox\firefox.exe
 ```
 
 ## `bar`
@@ -22,4 +25,15 @@ bar:
 |---|---|---|---|
 | `position` | `bottom` \| `top` | `bottom` | Screen edge the bar sits on. At the top, the bar leaves room for nutch's island. |
 | `height` | integer, 24 to 128 | `48` | Height in pixels at 100% scaling. |
-| `alignment` | `left` \| `center` | `center` | Where the app icons line up. |
+| `alignment` | `left` \| `center` | `center` | Where the start button and the app icons line up. |
+
+## `pinned`
+
+A list of apps kept on the bar, in order, before the other running apps. Default: empty.
+
+Each entry is one of:
+
+- an **AppUserModelID**, such as `Microsoft.WindowsTerminal_8wekyb3d8bbwe!App` (packaged apps, and programs that set one). The Apps folder (`shell:AppsFolder` in Explorer) lists them.
+- the **path of a program or shortcut**, such as `C:\Program Files\Mozilla Firefox\firefox.exe` or `%APPDATA%\Microsoft\Windows\Start Menu\Programs\App.lnk`. `%VARIABLES%` are expanded. A shortcut's running windows show on its button.
+
+"Pin to bar" and "Unpin from bar" in an app's right-click menu rewrite only this list in the file, keeping your comments and other keys.
