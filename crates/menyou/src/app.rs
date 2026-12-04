@@ -523,6 +523,24 @@ fn destroy_bars() {
     }
 }
 
+/// Rebuilds only when the monitors really differ from what the bars were built for.
+/// A new bar window can itself raise WM_DPICHANGED while it is placed; rebuilding
+/// unconditionally on that loops forever and leaks every cycle.
+fn rebuild_if_monitors_changed() {
+    let now = monitors::all();
+    let same = BARS.with_borrow(|bars| {
+        bars.len() == now.len()
+            && bars.iter().zip(&now).all(|(b, m)| {
+                b.monitor.handle == m.handle
+                    && b.monitor.dpi == m.dpi
+                    && b.monitor.rect == m.rect
+            })
+    });
+    if !same {
+        rebuild();
+    }
+}
+
 fn rebuild() {
     destroy_bars();
     if let Ok(module) = unsafe { GetModuleHandleW(None) } {
@@ -743,7 +761,7 @@ unsafe extern "system" fn control_proc(
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_DISPLAYCHANGE | WM_REBUILD => {
-            rebuild();
+            rebuild_if_monitors_changed();
             LRESULT(0)
         }
         WM_ENDSESSION => {
