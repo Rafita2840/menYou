@@ -531,9 +531,7 @@ fn rebuild_if_monitors_changed() {
     let same = BARS.with_borrow(|bars| {
         bars.len() == now.len()
             && bars.iter().zip(&now).all(|(b, m)| {
-                b.monitor.handle == m.handle
-                    && b.monitor.dpi == m.dpi
-                    && b.monitor.rect == m.rect
+                b.monitor.handle == m.handle && b.monitor.dpi == m.dpi && b.monitor.rect == m.rect
             })
     });
     if !same {
