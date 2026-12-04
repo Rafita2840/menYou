@@ -118,7 +118,7 @@ struct State {
     /// The control window, told when the worker has something and when to quit.
     control: HWND,
     open: Option<Open>,
-    /// Icon keys asked for while open.
+    /// Icon keys already asked of the worker; their bitmaps outlive the window.
     asked: HashSet<String>,
     /// Why the launcher's shortcut does not work, shown when the launcher opens.
     hotkey_problem: Option<String>,
@@ -291,13 +291,10 @@ fn show() {
     }
 }
 
-/// Closes the window and lets go of its icons.
+/// Closes the window. Its icons stay loaded, so the next open shows them at once:
+/// asking the shell for them again on every open is what made them late.
 pub fn close() {
-    let Some(open) = with(|s| {
-        s.asked.clear();
-        s.open.take()
-    })
-    .flatten() else {
+    let Some(open) = with(|s| s.open.take()).flatten() else {
         return;
     };
     let Open { hwnd, surface, .. } = open;
@@ -305,11 +302,6 @@ pub fn close() {
     unsafe {
         let _ = DestroyWindow(hwnd);
     }
-    crate::app::with_renderer(|r| {
-        if let Some(painter) = r.and_then(Renderer::painter) {
-            painter.retain_bitmaps(|key| !key.starts_with(ICON_PREFIX));
-        }
-    });
 }
 
 /// The worker rebuilt the index.
@@ -344,7 +336,8 @@ pub fn on_icons() {
             .unwrap_or_default()
     })
     .unwrap_or_default();
-    if loaded.is_empty() || !is_open() {
+    // Kept even when the window has closed meanwhile: their keys are marked as asked.
+    if loaded.is_empty() {
         return;
     }
     crate::app::with_renderer(|r| {

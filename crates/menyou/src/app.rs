@@ -236,7 +236,7 @@ pub fn run(config_path: PathBuf) -> i32 {
 
     let mut apps = Apps::new(control, WM_ICONS);
     CONFIG.with_borrow(|c| apps.set_pins(&c.pinned));
-    apps.refresh();
+    apps.refresh(shell_apps::list());
     APPS.set(Some(apps));
     let watch = shell_apps::Watch::start(control, WM_WINDOWS);
     SHELL_MESSAGE.set(watch.shell_message());
@@ -559,7 +559,9 @@ fn apps_soon() {
 }
 
 fn refresh_apps() {
-    let changed = APPS.with_borrow_mut(|apps| apps.as_mut().is_some_and(Apps::refresh));
+    // Listed outside the borrow: see `Apps::refresh`.
+    let found = shell_apps::list();
+    let changed = APPS.with_borrow_mut(|apps| apps.as_mut().is_some_and(|a| a.refresh(found)));
     if changed {
         after_apps_changed();
     }
