@@ -44,6 +44,7 @@ pinned:
 | `start_button` | `launcher` \| `windows` | `launcher` | What the start button opens: MenYou's launcher, or Windows' Start menu. |
 | `background` | see below | glass | What is drawn behind the bar. |
 | `text` | `auto` \| `light` \| `dark` | `auto` | The colour of the clock and the bar's highlights. `auto` picks whichever reads better on the background. |
+| `accent` | `windows` \| `'#RRGGBB'` | `windows` | The start button's and the active app's colour, here and in the launcher and window picker. `windows` follows Windows' accent colour. |
 
 ### `bar.background`
 
@@ -55,7 +56,7 @@ pinned:
 | `gradient_to` | `'#RRGGBB'` | `'#2B2B40'` | Where the gradient ends. |
 | `direction` | `horizontal` \| `vertical` | `horizontal` | Which way the gradient runs: left to right, or top to bottom. |
 
-Changes to `background` and `text` apply in place, without rebuilding the bars.
+Changes to `background`, `text` and `accent` apply in place, without rebuilding the bars.
 
 ## `pinned`
 
@@ -115,3 +116,25 @@ shortcuts:
 ```
 
 Put the program in double quotes when its path has spaces; arguments follow it. Its windows are found by the program's file name, so name the program that owns the windows (`wezterm-gui.exe` rather than `wezterm.exe`). `wt.exe` finds Windows Terminal's windows.
+
+## `theme`
+
+A theme sets the bar's look in one key, and is a small file you can share. Default: none.
+
+```yaml
+theme: light
+```
+
+Built in: `glass` (MenYou's own look), `solid` (dark grey), `light` (light glass with dark text) and `oled` (black). Any other name is a file in the `themes` folder next to the config, such as `themes\sunset.yaml`:
+
+```yaml
+# yaml-language-server: $schema=../theme.schema.json
+background:
+  style: gradient
+  color: '#FF7E5F'
+  gradient_to: '#6A3093'
+text: light
+accent: '#FFD166'
+```
+
+A theme holds `background`, `text` and `accent`, written as under `bar`. Keys you set under `bar` in the config win over the theme's, one by one, so `theme: light` with `bar.background.color: '#FFFFFF'` keeps the light glass and only changes its colour. Saving a theme file applies it at once. To share a theme, send the file: on another PC it goes in the same folder.

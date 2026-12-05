@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::hotkey::Hotkey;
-use crate::look::{Background, Text};
+use crate::look::{Accent, Background, Text};
 
 /// The MenYou config file. Missing keys take their defaults.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
@@ -23,6 +23,10 @@ pub struct Config {
     pub launcher: Launcher,
     /// Global keyboard shortcuts, each opening one thing the launcher can open.
     pub shortcuts: Vec<Shortcut>,
+    /// A theme for the bar's look: `glass`, `solid`, `light`, `oled`, or the name of a
+    /// file in the `themes` folder next to this file. Keys set here win over it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub theme: String,
     /// The quick terminal's command line, such as `wezterm-gui.exe` or
     /// `"C:\\Program Files\\Alacritty\\alacritty.exe" -e pwsh`. Empty: Windows
     /// Terminal when installed, else PowerShell. `command:terminal` brings it up.
@@ -76,9 +80,15 @@ pub struct Bar {
     /// What the start button opens.
     pub start_button: StartButton,
     /// What is drawn behind the bar: glass, a solid colour, a gradient or nothing.
+    // Left out of a new file while it is the default, so a theme can set it.
+    #[serde(skip_serializing_if = "is_default")]
     pub background: Background,
     /// The colour of the bar's text and glyphs: auto, light or dark.
+    #[serde(skip_serializing_if = "is_default")]
     pub text: Text,
+    /// The colour of the start button and the active app's line: `windows` or #RRGGBB.
+    #[serde(skip_serializing_if = "is_default")]
+    pub accent: Accent,
 }
 
 impl Default for Bar {
@@ -90,8 +100,13 @@ impl Default for Bar {
             start_button: StartButton::Launcher,
             background: Background::default(),
             text: Text::Auto,
+            accent: Accent::Windows,
         }
     }
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 /// A screen edge.
@@ -142,6 +157,26 @@ impl Config {
             return Ok(Self::default());
         }
         let config: Self = serde_yaml_ng::from_str(text).map_err(|e| ConfigError(e.to_string()))?;
+        config.check()?;
+        Ok(config)
+    }
+
+    /// Parses a config file's text with its theme laid under it. `load` reads
+    /// the text of a theme file by name.
+    pub fn from_yaml_themed(
+        text: &str,
+        load: impl Fn(&str) -> Option<String>,
+    ) -> Result<Self, ConfigError> {
+        // Parsed alone first, so mistakes in the file itself name their line.
+        let plain = Self::from_yaml(text)?;
+        let name = plain.theme.trim();
+        if name.is_empty() {
+            return Ok(plain);
+        }
+        let theme = crate::theme::text_of(name, load)?;
+        let merged = crate::theme::merge(text, &theme)?;
+        let config: Self = serde_yaml_ng::from_value(merged)
+            .map_err(|e| ConfigError(format!("theme `{name}`: {e}")))?;
         config.check()?;
         Ok(config)
     }
@@ -200,6 +235,12 @@ impl Config {
              # MenYou config. Every key: https://github.com/Rafita2840/menYou/blob/main/docs/CONFIG.md\n\
              # Changes apply as soon as you save.\n\n{body}"
         )
+    }
+
+    /// The JSON Schema of a theme file, for editors.
+    pub fn theme_schema_json() -> String {
+        let schema = schemars::schema_for!(crate::theme::Theme);
+        serde_json::to_string_pretty(&schema).unwrap_or_default() + "\n"
     }
 
     /// The JSON Schema of the config file, for editors.
@@ -316,6 +357,14 @@ mod tests {
             Config::from_yaml(&Config::default_file()).unwrap(),
             Config::default()
         );
+    }
+
+    #[test]
+    fn new_file_leaves_the_look_to_themes() {
+        let file = Config::default_file();
+        for key in ["background", "text:", "accent", "theme"] {
+            assert!(!file.contains(key), "{key} in\n{file}");
+        }
     }
 
     #[test]

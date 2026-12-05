@@ -61,6 +61,62 @@ impl Rgb {
     }
 }
 
+/// The accent colour: Windows' own, or one of yours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum Accent {
+    /// Windows' accent colour (Personalization > Colors).
+    #[default]
+    Windows,
+    Color(Rgb),
+}
+
+impl TryFrom<String> for Accent {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        if text.trim().eq_ignore_ascii_case("windows") {
+            return Ok(Self::Windows);
+        }
+        Rgb::try_from(text)
+            .map(Self::Color)
+            .map_err(|e| format!("{e}, or `windows`"))
+    }
+}
+
+impl From<Accent> for String {
+    fn from(accent: Accent) -> Self {
+        match accent {
+            Accent::Windows => "windows".to_owned(),
+            Accent::Color(rgb) => rgb.into(),
+        }
+    }
+}
+
+impl JsonSchema for Accent {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Accent".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "pattern": "^(windows|#[0-9A-Fa-f]{6})$",
+            "description": "`windows` for Windows' accent colour, or #RRGGBB."
+        })
+    }
+}
+
+impl Accent {
+    /// The colour as `0xRRGGBB`, given Windows' accent.
+    pub fn rgb(self, windows: u32) -> u32 {
+        match self {
+            Self::Windows => windows,
+            Self::Color(rgb) => rgb.0,
+        }
+    }
+}
+
 /// What is drawn behind the bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -190,6 +246,19 @@ mod tests {
         for bad in ["1C1C1C", "#1C1C1", "#GGGGGG", "#1C1C1C1C", "", "#+1C1C1"] {
             assert!(Rgb::try_from(bad.to_owned()).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn accents_parse_and_print() {
+        assert_eq!(Accent::try_from("Windows".to_owned()), Ok(Accent::Windows));
+        assert_eq!(
+            Accent::try_from("#00ff00".to_owned()),
+            Ok(Accent::Color(Rgb(0x00FF00)))
+        );
+        assert!(Accent::try_from("blue".to_owned()).is_err());
+        assert_eq!(String::from(Accent::Color(Rgb(1))), "#000001");
+        assert_eq!(Accent::Color(Rgb(5)).rgb(9), 5);
+        assert_eq!(Accent::Windows.rgb(9), 9);
     }
 
     #[test]

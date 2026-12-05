@@ -159,9 +159,9 @@ pub(crate) fn glass() -> bool {
     GLASS.get()
 }
 
-/// Windows' accent colour, `0xRRGGBB`.
+/// The accent colour, `0xRRGGBB`: the config's (`bar.accent`), else Windows'.
 pub(crate) fn accent() -> u32 {
-    ACCENT.get()
+    CONFIG.with_borrow(|c| c.bar.accent.rgb(ACCENT.get()))
 }
 
 /// The bar's background from the config (T23).
@@ -548,7 +548,7 @@ fn paint(bar: &Bar) {
                     slots: &apps.slots,
                     hover: bar.hover.get(),
                     clock,
-                    accent: ACCENT.get(),
+                    accent: accent(),
                     tray: &tray_keys,
                     tone: tone(),
                     shadow: CONFIG.with_borrow(|c| c.bar.background.style == Style::Transparent),
@@ -976,6 +976,7 @@ fn apply_config(new: Config) {
         let mut bar = c.bar.clone();
         bar.background = Background::default();
         bar.text = look::Text::Auto;
+        bar.accent = look::Accent::Windows;
         bar
     };
     if shape(&old) != shape(&new) {

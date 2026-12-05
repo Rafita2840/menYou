@@ -8,4 +8,5 @@ pub mod look;
 pub mod pins;
 pub mod search;
 pub mod terminal;
+pub mod theme;
 pub mod tray;
