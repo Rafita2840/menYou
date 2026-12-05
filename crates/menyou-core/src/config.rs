@@ -8,6 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::hotkey::Hotkey;
+use crate::look::{Background, Text};
 
 /// The MenYou config file. Missing keys take their defaults.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
@@ -69,6 +70,10 @@ pub struct Bar {
     pub alignment: Alignment,
     /// What the start button opens.
     pub start_button: StartButton,
+    /// What is drawn behind the bar: glass, a solid colour, a gradient or nothing.
+    pub background: Background,
+    /// The colour of the bar's text and glyphs: auto, light or dark.
+    pub text: Text,
 }
 
 impl Default for Bar {
@@ -78,6 +83,8 @@ impl Default for Bar {
             height: 48,
             alignment: Alignment::Center,
             start_button: StartButton::Launcher,
+            background: Background::default(),
+            text: Text::Auto,
         }
     }
 }
@@ -144,6 +151,13 @@ impl Config {
                 self.bar.height,
                 HEIGHT_RANGE.start(),
                 HEIGHT_RANGE.end()
+            )));
+        }
+        if let Some(opacity) = self.bar.background.opacity
+            && !(0.0..=1.0).contains(&opacity)
+        {
+            return Err(ConfigError(format!(
+                "bar.background.opacity is {opacity}; it must be between 0 and 1"
             )));
         }
         let launcher = Hotkey::parse(&self.launcher.hotkey)
@@ -226,6 +240,31 @@ mod tests {
     }
 
     #[test]
+    fn background_and_text() {
+        use crate::look::{Direction, Rgb, Style};
+        let config = Config::from_yaml(
+            "bar:\n  text: dark\n  background:\n    style: gradient\n    color: '#FFFFFF'\n    gradient_to: '#0078d4'\n    direction: vertical\n    opacity: 0.5\n",
+        )
+        .unwrap();
+        let b = &config.bar.background;
+        assert_eq!(b.style, Style::Gradient);
+        assert_eq!((b.color, b.gradient_to), (Rgb(0xFFFFFF), Rgb(0x0078D4)));
+        assert_eq!(b.direction, Direction::Vertical);
+        assert_eq!(b.opacity(), 0.5);
+        assert_eq!(config.bar.text, Text::Dark);
+        let partial = Config::from_yaml("bar:\n  background:\n    style: solid\n").unwrap();
+        assert_eq!(partial.bar.background.color, crate::look::DEFAULT_COLOR);
+    }
+
+    #[test]
+    fn bad_background_is_an_error() {
+        let colour = Config::from_yaml("bar:\n  background:\n    color: red\n").unwrap_err();
+        assert!(colour.to_string().contains("#RRGGBB"), "{colour}");
+        assert!(Config::from_yaml("bar:\n  background:\n    opacity: 2\n").is_err());
+        assert!(Config::from_yaml("bar:\n  background:\n    style: wood\n").is_err());
+    }
+
+    #[test]
     fn pinned_list() {
         let config = Config::from_yaml("pinned:\n  - 'C:\\x\\a.exe'\n  - App!Id\n").unwrap();
         assert_eq!(config.pinned, [r"C:\x\a.exe", "App!Id"]);
@@ -282,6 +321,9 @@ mod tests {
             "hotkey",
             "shortcuts",
             "start_button",
+            "background",
+            "gradient_to",
+            "transparent",
         ] {
             assert!(schema.contains(key), "{key} missing from schema");
         }

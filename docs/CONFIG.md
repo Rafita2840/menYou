@@ -15,6 +15,10 @@ bar:
   height: 48         # px at 100% scaling, 24 to 128
   alignment: center  # left | center
   start_button: launcher  # launcher | windows
+  background:
+    style: glass     # glass | solid | gradient | transparent
+    color: '#1C1C1C'
+  text: auto         # auto | light | dark
 launcher:
   hotkey: ctrl+alt+space
 shortcuts:
@@ -35,6 +39,20 @@ pinned:
 | `height` | integer, 24 to 128 | `48` | Height in pixels at 100% scaling. |
 | `alignment` | `left` \| `center` | `center` | Where the start button and the app icons line up. |
 | `start_button` | `launcher` \| `windows` | `launcher` | What the start button opens: MenYou's launcher, or Windows' Start menu. |
+| `background` | see below | glass | What is drawn behind the bar. |
+| `text` | `auto` \| `light` \| `dark` | `auto` | The colour of the clock and the bar's highlights. `auto` picks whichever reads better on the background. |
+
+### `bar.background`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `style` | `glass` \| `solid` \| `gradient` \| `transparent` | `glass` | `glass` blurs what is behind the bar under `color`; with Windows' transparency effects off it shows `color` alone. `solid` is `color`. `gradient` runs from `color` to `gradient_to`. `transparent` draws nothing, so the wallpaper shows, and the clock gets a shadow to stay readable. |
+| `color` | `'#RRGGBB'` | `'#1C1C1C'` | The tint over the glass, the solid colour, or where the gradient starts. Quote it: YAML reads `#` as a comment. |
+| `opacity` | number, 0 to 1 | `0.72` for glass, `1` otherwise | How much of the colours shows. |
+| `gradient_to` | `'#RRGGBB'` | `'#2B2B40'` | Where the gradient ends. |
+| `direction` | `horizontal` \| `vertical` | `horizontal` | Which way the gradient runs: left to right, or top to bottom. |
+
+Changes to `background` and `text` apply in place, without rebuilding the bars.
 
 ## `pinned`
 

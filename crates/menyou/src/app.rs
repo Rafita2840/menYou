@@ -11,8 +11,9 @@ use menyou_core::apps::{Click, same_app};
 use menyou_core::config::{self, Config, StartButton};
 use menyou_core::hotkey::Hotkey;
 use menyou_core::layout::{Item, Placed};
+use menyou_core::look::{self, Background, Style, Tone};
 use menyou_core::tray::{Area, Icon, parse};
-use menyou_render::{Renderer, Surface, Tint, accent_color, transparency_enabled};
+use menyou_render::{Fill, Renderer, Surface, Tint, accent_color, transparency_enabled};
 use menyou_shell::appbar::{self, Edge};
 use menyou_shell::apps as shell_apps;
 use menyou_shell::monitors::{self, Monitor};
@@ -92,11 +93,6 @@ const MENU_UNPIN: usize = 4;
 const MENU_CLOSE: usize = 5;
 /// The bar's background when Composition is unavailable (GDI, `0x00BBGGRR`).
 const BAR_COLOR: u32 = 0x001C_1C1C;
-/// Windows 11's dark taskbar grey over the glass.
-const TINT: Tint = Tint {
-    rgb: 0x1C1C1C,
-    opacity: 0.72,
-};
 
 struct Bar {
     hwnd: HWND,
@@ -161,6 +157,45 @@ pub(crate) fn glass() -> bool {
 /// Windows' accent colour, `0xRRGGBB`.
 pub(crate) fn accent() -> u32 {
     ACCENT.get()
+}
+
+/// The bar's background from the config (T23).
+fn fill(background: &Background) -> Fill {
+    let tint = |rgb: look::Rgb| Tint {
+        rgb: rgb.0,
+        opacity: background.opacity(),
+    };
+    match background.style {
+        Style::Glass => Fill::Glass(tint(background.color)),
+        Style::Solid => Fill::Solid(tint(background.color)),
+        Style::Gradient => Fill::Gradient {
+            from: tint(background.color),
+            to: tint(background.gradient_to),
+            vertical: background.direction == look::Direction::Vertical,
+        },
+        Style::Transparent => Fill::Clear,
+    }
+}
+
+fn bar_fill() -> Fill {
+    CONFIG.with_borrow(|c| fill(&c.bar.background))
+}
+
+/// Shows the configured background on every bar.
+fn set_backgrounds() {
+    let (fill, glass) = (bar_fill(), GLASS.get());
+    BARS.with_borrow(|bars| {
+        for surface in bars.iter().filter_map(|b| b.surface.as_ref()) {
+            if let Err(e) = surface.set(fill, glass) {
+                log::warn!("could not change a bar's background: {e}");
+            }
+        }
+    });
+}
+
+/// Light or dark text on the bars.
+fn tone() -> Tone {
+    CONFIG.with_borrow(|c| look::tone(c.bar.text, &c.bar.background, GLASS.get()))
 }
 
 /// Starts MenYou and runs until it quits. Returns the process exit code.
@@ -416,7 +451,7 @@ fn build_bars(instance: HINSTANCE) {
         }
         let surface = RENDERER.with_borrow(|r| {
             r.as_ref()
-                .map(|r| r.attach(hwnd, TINT, GLASS.get()))
+                .map(|r| r.attach(hwnd, bar_fill(), GLASS.get()))
                 .transpose()
                 .unwrap_or_else(|e| {
                     log::error!("could not give a bar its glass: {e}");
@@ -499,6 +534,8 @@ fn paint(bar: &Bar) {
                     clock,
                     accent: ACCENT.get(),
                     tray: &tray_keys,
+                    tone: tone(),
+                    shadow: CONFIG.with_borrow(|c| c.bar.background.style == Style::Transparent),
                 };
                 let placed = scene::paint(renderer, surface, width, height, &view);
                 bar.placed.replace(placed);
@@ -741,19 +778,15 @@ unsafe extern "system" fn control_proc(
         WM_SETTINGCHANGE => {
             // Cheap to read; covers "Transparency effects" and the accent colour.
             let glass = transparency_enabled();
-            if glass != GLASS.get() {
+            let glass_changed = glass != GLASS.get();
+            if glass_changed {
                 log::info!("transparency effects {}", if glass { "on" } else { "off" });
                 GLASS.set(glass);
-                BARS.with_borrow(|bars| {
-                    for surface in bars.iter().filter_map(|b| b.surface.as_ref()) {
-                        if let Err(e) = surface.set(TINT, glass) {
-                            log::warn!("could not switch the glass: {e}");
-                        }
-                    }
-                });
+                set_backgrounds();
             }
             let accent = accent_color();
-            if ACCENT.replace(accent) != accent {
+            // The text tone can follow the glass.
+            if ACCENT.replace(accent) != accent || glass_changed {
                 paint_all();
             }
             // The time or date format may have changed.
@@ -812,9 +845,19 @@ fn apply_config(new: Config) {
     if old.launcher != new.launcher || old.shortcuts != new.shortcuts {
         register_hotkeys();
     }
-    if old.bar != new.bar {
+    // The background and text colours change in place; the rest reshapes the bars.
+    let shape = |c: &Config| {
+        let mut bar = c.bar.clone();
+        bar.background = Background::default();
+        bar.text = look::Text::Auto;
+        bar
+    };
+    if shape(&old) != shape(&new) {
         rebuild();
     } else {
+        if old.bar.background != new.bar.background {
+            set_backgrounds();
+        }
         paint_all();
     }
 }

@@ -10,6 +10,6 @@ mod glass;
 mod paint;
 
 #[cfg(windows)]
-pub use glass::{Renderer, Surface, Tint, accent_color, transparency_enabled};
+pub use glass::{Fill, Renderer, Surface, Tint, accent_color, transparency_enabled};
 #[cfg(windows)]
 pub use paint::{Align, Color, Painter, Shape};
