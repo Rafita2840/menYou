@@ -99,6 +99,13 @@ pub fn scale(px: u32, dpi: u32) -> i32 {
     (px * dpi).div_ceil(96) as i32
 }
 
+/// Where a popup `width` wide goes so it is centred on a button whose centre is at
+/// `center`, without running past `left` or `right` (a monitor's edges, less a gap).
+pub fn popup_x(center: i32, width: i32, left: i32, right: i32) -> i32 {
+    let x = center - width / 2;
+    x.min(right - width).max(left)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,5 +167,14 @@ mod tests {
         assert_eq!(scale(48, 120), 60);
         assert_eq!(scale(48, 144), 72);
         assert_eq!(scale(5, 120), 7);
+    }
+
+    #[test]
+    fn popups_stay_on_the_monitor() {
+        assert_eq!(popup_x(500, 200, 0, 1000), 400);
+        assert_eq!(popup_x(50, 200, 8, 1000), 8);
+        assert_eq!(popup_x(980, 200, 0, 992), 792);
+        // Wider than the monitor: keep the left edge in view.
+        assert_eq!(popup_x(500, 2000, 0, 1000), 0);
     }
 }

@@ -36,15 +36,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, HMENU, HWND_TOPMOST, IDC_ARROW,
-    KillTimer, LoadCursorW, MA_NOACTIVATE, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SW_SHOWNA, SWP_NOACTIVATE,
-    SetCoalescableTimer, SetForegroundWindow, SetWindowPos, ShowWindow, TPM_BOTTOMALIGN,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_MBUTTONUP,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE,
-    WM_TIMECHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, GetWindowRect, HMENU, HWND_TOPMOST,
+    IDC_ARROW, KillTimer, LoadCursorW, MA_NOACTIVATE, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG,
+    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SW_SHOWNA,
+    SWP_NOACTIVATE, SetCoalescableTimer, SetForegroundWindow, SetWindowPos, ShowWindow,
+    TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP,
+    WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_LBUTTONDBLCLK,
+    WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL, WM_POWERBROADCAST,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
@@ -358,6 +358,16 @@ fn create_windows_classes(instance: HINSTANCE) -> windows::core::Result<()> {
         ),
         ..Default::default()
     };
+    let picker = WNDCLASSW {
+        lpfnWndProc: Some(crate::picker::proc),
+        hInstance: instance,
+        lpszClassName: crate::picker::CLASS,
+        hCursor: cursor,
+        hbrBackground: HBRUSH(
+            unsafe { CreateSolidBrush(windows::Win32::Foundation::COLORREF(BAR_COLOR)) }.0,
+        ),
+        ..Default::default()
+    };
     let launcher = WNDCLASSW {
         lpfnWndProc: Some(crate::launcher::proc),
         hInstance: instance,
@@ -373,6 +383,7 @@ fn create_windows_classes(instance: HINSTANCE) -> windows::core::Result<()> {
             || RegisterClassW(&bar) == 0
             || RegisterClassW(&host) == 0
             || RegisterClassW(&launcher) == 0
+            || RegisterClassW(&picker) == 0
         {
             return Err(windows::core::Error::from_thread());
         }
@@ -549,6 +560,8 @@ fn paint_all() {
 }
 
 fn destroy_bars() {
+    // The picker points at a bar's button.
+    crate::picker::close();
     for bar in BARS.take() {
         let Bar { hwnd, surface, .. } = bar;
         // Detach the visuals before their window goes.
@@ -621,6 +634,7 @@ fn after_apps_changed() {
             });
         }
     });
+    crate::picker::windows_changed();
     paint_all();
 }
 
@@ -811,6 +825,7 @@ unsafe extern "system" fn control_proc(
             WATCH.take();
             TRAY_HOOK.take();
             crate::launcher::close();
+            crate::picker::close();
             destroy_bars();
             taskbar::restore();
             unsafe {
@@ -931,6 +946,9 @@ unsafe extern "system" fn bar_proc(
             LRESULT(0)
         }
         WM_LBUTTONUP => {
+            // The bar never takes the focus, so a click on it does not close the
+            // picker by itself.
+            let picking = crate::picker::close();
             if SKIP_UP.replace(false) {
                 return LRESULT(0);
             }
@@ -946,12 +964,13 @@ unsafe extern "system" fn bar_proc(
                 }
                 Some(Item::Clock) => launch::open_notifications(),
                 Some(Item::App(i)) if shift => open_new(i),
-                Some(Item::App(i)) => click_app(i),
+                Some(Item::App(i)) => click_app(hwnd, i, picking),
                 _ => {}
             }
             LRESULT(0)
         }
         WM_MBUTTONUP => {
+            crate::picker::close();
             match item_at(hwnd, x_of(lparam)) {
                 Some(Item::App(i)) => open_new(i),
                 Some(Item::Tray(i)) => press_tray(i, Press::Middle),
@@ -960,6 +979,7 @@ unsafe extern "system" fn bar_proc(
             LRESULT(0)
         }
         WM_RBUTTONUP => {
+            crate::picker::close();
             match item_at(hwnd, x_of(lparam)) {
                 Some(Item::App(i)) => app_menu(hwnd, i),
                 Some(Item::Tray(i)) => press_tray(i, Press::Right),
@@ -986,14 +1006,48 @@ fn slot(i: usize) -> Option<menyou_core::apps::Slot> {
     APPS.with_borrow(|apps| apps.as_ref().and_then(|a| a.slots.get(i).cloned()))
 }
 
-fn click_app(i: usize) {
+/// A left click on app `i` of the bar `hwnd`. `picking` is the app the window
+/// picker was open for: clicking its button again only closes the picker.
+fn click_app(hwnd: HWND, i: usize, picking: Option<String>) {
     let Some(slot) = slot(i) else { return };
+    if picking.is_some_and(|app| same_app(&app, &slot.app)) {
+        return;
+    }
     let foreground = APPS.with_borrow(|a| a.as_ref().and_then(Apps::foreground));
     match menyou_core::apps::click(&slot, foreground) {
         Click::Launch => launch::launch(slot.pin.as_deref().unwrap_or(&slot.app)),
         Click::Activate(window) => shell_apps::activate(window),
         Click::Minimize(window) => shell_apps::minimize(window),
+        Click::Pick => open_picker(hwnd, i, &slot, foreground),
     }
+}
+
+/// Opens the window picker over app `i`'s button on the bar `hwnd`.
+fn open_picker(hwnd: HWND, i: usize, slot: &menyou_core::apps::Slot, front: Option<isize>) {
+    let Some((anchor, icon)) = with_bar(hwnd, |bar| {
+        let placed = bar
+            .placed
+            .borrow()
+            .iter()
+            .find(|p| p.item == Item::App(i))
+            .copied()?;
+        let mut rect = windows::Win32::Foundation::RECT::default();
+        unsafe { GetWindowRect(hwnd, &mut rect) }.ok()?;
+        let above = edge() == Edge::Bottom;
+        let anchor = crate::picker::Anchor {
+            center: rect.left + placed.x + placed.width / 2,
+            edge: if above { rect.top } else { rect.bottom },
+            above,
+            monitor: bar.monitor.rect,
+            dpi: bar.monitor.dpi,
+        };
+        let icon = crate::apps::icon_key(&slot.app, scene::icon_side(bar.size.get().1));
+        Some((anchor, icon))
+    })
+    .flatten() else {
+        return;
+    };
+    crate::picker::open(&slot.app, &icon, &slot.windows, front, anchor);
 }
 
 /// Starts another window of an app, as middle click and Shift+click do.
