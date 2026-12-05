@@ -46,6 +46,17 @@ The budget is under 30 MB and 0.1% CPU (D6).
 
 - Windows 11 23H2 or later (x64). Windows 10 is not supported.
 
+## Install
+
+Once the first release is out:
+
+```powershell
+winget install Rafita2840.MenYou
+menyou
+```
+
+Or download the zip from [Releases](https://github.com/Rafita2840/menYou/releases), unpack it anywhere and run `menyou.exe`. Quit with `menyou --quit` (or "Quit MenYou" on the bar's right-click menu) before uninstalling.
+
 ## Build from source
 
 You need [rustup](https://rustup.rs) (the toolchain pinned in `rust-toolchain.toml` installs on first build) and the Visual Studio 2022 Build Tools with the "Desktop development with C++" workload.

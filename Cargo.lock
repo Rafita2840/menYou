@@ -221,7 +221,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "menyou"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "log",
@@ -235,7 +235,7 @@ dependencies = [
 
 [[package]]
 name = "menyou-core"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "schemars",
  "serde",
@@ -245,15 +245,15 @@ dependencies = [
 
 [[package]]
 name = "menyou-ext"
-version = "0.0.0"
+version = "0.2.0"
 
 [[package]]
 name = "menyou-ipc"
-version = "0.0.0"
+version = "0.2.0"
 
 [[package]]
 name = "menyou-launcher"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "log",
  "menyou-core",
@@ -263,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "menyou-render"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "log",
  "menyou-core",
@@ -273,11 +273,11 @@ dependencies = [
 
 [[package]]
 name = "menyou-settings"
-version = "0.0.0"
+version = "0.2.0"
 
 [[package]]
 name = "menyou-shell"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "log",
  "menyou-core",
@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "menyou-trayhook"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "windows",
 ]

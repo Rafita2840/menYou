@@ -267,8 +267,11 @@ impl Hook {
     /// Loads `menyou_trayhook.dll` from next to `menyou.exe` into Explorer's taskbar
     /// thread, then asks running apps to add their icons again.
     pub fn install() -> Result<Self, String> {
-        let library = std::env::current_exe()
-            .map_err(|e| e.to_string())?
+        // Resolved, because winget starts a portable install through a link in
+        // another folder, and the library sits next to the real file.
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let library = std::fs::canonicalize(&exe)
+            .unwrap_or(exe)
             .with_file_name("menyou_trayhook.dll");
         if !library.is_file() {
             return Err(format!("{} is missing", library.display()));
