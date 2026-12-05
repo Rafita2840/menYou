@@ -297,7 +297,16 @@ pub struct Watch {
     notify: HWND,
     hooks: Vec<HWINEVENTHOOK>,
     shell_message: u32,
+    /// The task manager window before MenYou claimed it (Explorer's), given back on drop.
+    taskman: HWND,
 }
+
+// Undocumented, but stable since Windows 2000 and used by other shells: the
+// "task manager" window is the one Windows *sends* HSHELL_GETMINRECT to, and
+// so the one whose answer aims the minimize and restore animations. Ordinary
+// shell hook windows only get it posted, too late to answer.
+windows::core::link!("user32.dll" "system" fn GetTaskmanWindow() -> HWND);
+windows::core::link!("user32.dll" "system" fn SetTaskmanWindow(hwnd: HWND) -> windows::core::BOOL);
 
 impl Watch {
     /// Must be called on the thread that owns `notify` and pumps its messages.
@@ -333,10 +342,26 @@ impl Watch {
                 hooks.push(hook);
             }
         }
-        Self {
+        // SAFETY: plain calls; `notify` is our own window.
+        let taskman = unsafe { GetTaskmanWindow() };
+        let watch = Self {
             notify,
             hooks,
             shell_message,
+            taskman,
+        };
+        watch.claim_taskman();
+        watch
+    }
+
+    /// Makes `notify` the window Windows asks where buttons are (T28). Called
+    /// again after Explorer restarts, since it takes the role back.
+    pub fn claim_taskman(&self) {
+        // SAFETY: our own window.
+        unsafe {
+            if GetTaskmanWindow() != self.notify && !SetTaskmanWindow(self.notify).as_bool() {
+                log::warn!("could not take minimize animations from Explorer");
+            }
         }
     }
 
@@ -354,6 +379,10 @@ impl Drop for Watch {
                 let _ = UnhookWinEvent(hook);
             }
             let _ = DeregisterShellHookWindow(self.notify);
+            // Explorer's again, so its taskbar aims the animations once it is back.
+            if GetTaskmanWindow() == self.notify {
+                let _ = SetTaskmanWindow(self.taskman);
+            }
         }
         NOTIFY.set((0, 0));
     }

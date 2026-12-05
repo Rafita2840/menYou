@@ -166,8 +166,11 @@ pub struct Background {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 1.0))]
     pub opacity: Option<f32>,
-    /// The gradient's second colour.
+    /// The gradient's last colour.
     pub gradient_to: Rgb,
+    /// More gradient colours, between `color` and `gradient_to`, evenly spaced.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gradient_stops: Vec<Rgb>,
     /// Which way the gradient runs.
     pub direction: Direction,
 }
@@ -184,6 +187,7 @@ impl Default for Background {
             color: DEFAULT_COLOR,
             opacity: None,
             gradient_to: Rgb(0x2B2B40),
+            gradient_stops: Vec::new(),
             direction: Direction::Horizontal,
         }
     }
@@ -200,6 +204,15 @@ impl Background {
             .clamp(0.0, 1.0)
     }
 
+    /// Every gradient colour in order: `color`, the stops, then `gradient_to`.
+    pub fn gradient(&self) -> Vec<Rgb> {
+        let mut colors = Vec::with_capacity(self.gradient_stops.len() + 2);
+        colors.push(self.color);
+        colors.extend(&self.gradient_stops);
+        colors.push(self.gradient_to);
+        colors
+    }
+
     /// Whether light text reads better than dark on this background. `glass_on` is
     /// whether Windows' transparency effects are on.
     pub fn wants_light_text(&self, glass_on: bool) -> bool {
@@ -211,7 +224,10 @@ impl Background {
             // Mostly glass shows through, and Windows' glass is dark in dark mode.
             Style::Glass | Style::Solid if self.opacity() < 0.5 => return true,
             Style::Glass | Style::Solid => self.color.luminance(),
-            Style::Gradient => (self.color.luminance() + self.gradient_to.luminance()) / 2.0,
+            Style::Gradient => {
+                let colors = self.gradient();
+                colors.iter().map(|c| c.luminance()).sum::<f32>() / colors.len() as f32
+            }
         };
         // Where black and white text have the same contrast ratio.
         lum < 0.179
@@ -315,5 +331,14 @@ mod tests {
             ..Background::default()
         };
         assert_eq!(tone(Text::Auto, &gradient, true), Tone::Dark);
+        let darker = Background {
+            color: Rgb(0),
+            gradient_stops: vec![Rgb(0), Rgb(0), Rgb(0)],
+            gradient_to: Rgb(0x808080),
+            ..gradient.clone()
+        };
+        assert_eq!(tone(Text::Auto, &darker, true), Tone::Light);
+        assert_eq!(darker.gradient().len(), 5);
+        assert_eq!(gradient.gradient(), [Rgb(0xFFFFFF), Rgb(0xDDDDDD)]);
     }
 }

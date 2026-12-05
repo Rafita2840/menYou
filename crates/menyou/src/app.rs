@@ -175,8 +175,7 @@ fn fill(background: &Background) -> Fill {
         Style::Glass => Fill::Glass(tint(background.color)),
         Style::Solid => Fill::Solid(tint(background.color)),
         Style::Gradient => Fill::Gradient {
-            from: tint(background.color),
-            to: tint(background.gradient_to),
+            stops: background.gradient().into_iter().map(tint).collect(),
             vertical: background.direction == look::Direction::Vertical,
         },
         Style::Transparent => Fill::Clear,
@@ -192,7 +191,7 @@ fn set_backgrounds() {
     let (fill, glass) = (bar_fill(), GLASS.get());
     BARS.with_borrow(|bars| {
         for surface in bars.iter().filter_map(|b| b.surface.as_ref()) {
-            if let Err(e) = surface.set(fill, glass) {
+            if let Err(e) = surface.set(&fill, glass) {
                 log::warn!("could not change a bar's background: {e}");
             }
         }
@@ -468,7 +467,7 @@ fn build_bars(instance: HINSTANCE) {
         }
         let surface = RENDERER.with_borrow(|r| {
             r.as_ref()
-                .map(|r| r.attach(hwnd, bar_fill(), GLASS.get()))
+                .map(|r| r.attach(hwnd, &bar_fill(), GLASS.get()))
                 .transpose()
                 .unwrap_or_else(|e| {
                     log::error!("could not give a bar its glass: {e}");
@@ -779,6 +778,7 @@ unsafe extern "system" fn control_proc(
                 taskbar::hide();
                 rebuild();
                 start_tray();
+                WATCH.with_borrow(|w| w.as_ref().map(shell_apps::Watch::claim_taskman));
             }
             LRESULT(0)
         }

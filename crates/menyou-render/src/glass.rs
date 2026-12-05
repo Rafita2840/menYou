@@ -48,18 +48,14 @@ impl Tint {
 }
 
 /// What is drawn behind a window's content.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Fill {
     /// Blurred desktop under a tint; the tint alone, opaque, without transparency effects.
     Glass(Tint),
     /// One colour, at the tint's opacity.
     Solid(Tint),
     /// From one colour to another, left to right or top to bottom.
-    Gradient {
-        from: Tint,
-        to: Tint,
-        vertical: bool,
-    },
+    Gradient { stops: Vec<Tint>, vertical: bool },
     /// Nothing at all.
     Clear,
 }
@@ -99,7 +95,7 @@ impl Renderer {
     /// Gives `hwnd` a background. The window must have been created with
     /// `WS_EX_NOREDIRECTIONBITMAP`, so DWM draws only the visuals. `glass` is whether
     /// Windows' transparency effects are on.
-    pub fn attach(&self, hwnd: HWND, fill: Fill, glass: bool) -> Result<Surface> {
+    pub fn attach(&self, hwnd: HWND, fill: &Fill, glass: bool) -> Result<Surface> {
         // Lets the host backdrop brush see what is behind this window.
         let on = TRUE;
         unsafe {
@@ -167,28 +163,38 @@ struct Drawing {
 impl Surface {
     /// Changes the background, or follows Windows' transparency effects (`glass`).
     /// Applies at the next DWM frame.
-    pub fn set(&self, fill: Fill, glass: bool) -> Result<()> {
+    pub fn set(&self, fill: &Fill, glass: bool) -> Result<()> {
         let mut shown = self.shown.borrow_mut();
-        if *shown == Some((fill, glass)) {
+        if shown
+            .as_ref()
+            .is_some_and(|(f, g)| f == fill && *g == glass)
+        {
             return Ok(());
         }
         let c = &self.compositor;
         let brush: Option<CompositionBrush> = match fill {
             Fill::Glass(tint) => Some(c.CreateColorBrushWithColor(tint.color(glass))?.cast()?),
             Fill::Solid(tint) => Some(c.CreateColorBrushWithColor(tint.color(true))?.cast()?),
-            Fill::Gradient { from, to, vertical } => {
+            Fill::Gradient {
+                stops: colors,
+                vertical,
+            } => {
                 let brush = c.CreateLinearGradientBrush()?;
                 // Relative to the visual: (0, 0) is its top left and (1, 1) its bottom right.
                 brush.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-                brush.SetEndPoint(if vertical {
+                brush.SetEndPoint(if *vertical {
                     Vector2 { X: 0.0, Y: 1.0 }
                 } else {
                     Vector2 { X: 1.0, Y: 0.0 }
                 })?;
                 let stops = brush.ColorStops()?;
-                stops
-                    .Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, from.color(true))?)?;
-                stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, to.color(true))?)?;
+                let last = colors.len().saturating_sub(1).max(1) as f32;
+                for (i, tint) in colors.iter().enumerate() {
+                    let offset = i as f32 / last;
+                    stops.Append(
+                        &c.CreateColorGradientStopWithOffsetAndColor(offset, tint.color(true))?,
+                    )?;
+                }
                 Some(brush.cast()?)
             }
             Fill::Clear => None,
@@ -196,7 +202,7 @@ impl Surface {
         self.backdrop
             .SetIsVisible(glass && matches!(fill, Fill::Glass(_)))?;
         self.tint_visual.SetBrush(brush.as_ref())?;
-        *shown = Some((fill, glass));
+        *shown = Some((fill.clone(), glass));
         Ok(())
     }
 

@@ -55,6 +55,7 @@ pinned:
 | `color` | `'#RRGGBB'` | `'#1C1C1C'` | The tint over the glass, the solid colour, or where the gradient starts. Quote it: YAML reads `#` as a comment. |
 | `opacity` | number, 0 to 1 | `0.72` for glass, `1` otherwise | How much of the colours shows. |
 | `gradient_to` | `'#RRGGBB'` | `'#2B2B40'` | Where the gradient ends. |
+| `gradient_stops` | list of `'#RRGGBB'` | empty | More colours between `color` and `gradient_to`, evenly spaced, such as `['#FF7E5F', '#FEB47B']`. |
 | `direction` | `horizontal` \| `vertical` | `horizontal` | Which way the gradient runs: left to right, or top to bottom. |
 
 Changes to `background`, `text` and `accent` apply in place, without rebuilding the bars.

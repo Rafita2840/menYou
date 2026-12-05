@@ -253,7 +253,7 @@ pub fn open(
         );
     }
     let surface = crate::app::with_renderer(|r| {
-        r.map(|r| r.attach(hwnd, Fill::Glass(TINT), crate::app::glass()))
+        r.map(|r| r.attach(hwnd, &Fill::Glass(TINT), crate::app::glass()))
             .transpose()
             .unwrap_or_else(|e| {
                 log::error!("could not give the window picker its glass: {e}");

@@ -55,7 +55,6 @@ pub fn run(path: PathBuf) -> eframe::Result {
 enum Page {
     Bar,
     Look,
-    Pinned,
     Shortcuts,
     About,
 }
@@ -63,7 +62,6 @@ enum Page {
 const PAGES: &[(Page, &str)] = &[
     (Page::Bar, "Bar"),
     (Page::Look, "Look"),
-    (Page::Pinned, "Pinned apps"),
     (Page::Shortcuts, "Launcher and shortcuts"),
     (Page::About, "About"),
 ];
@@ -83,6 +81,77 @@ struct Settings {
     modified: Option<SystemTime>,
     page: Page,
     new_pin: String,
+    /// The keys box waiting for a key press, if any.
+    recording: Option<Target>,
+}
+
+/// A keys box.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Launcher,
+    Terminal,
+    Shortcut(usize),
+}
+
+/// What runs the quick terminal.
+const TERMINAL: &str = "command:terminal";
+
+/// The keys of the shortcut that runs the quick terminal, or "".
+fn terminal_keys(config: &Config) -> String {
+    config
+        .shortcuts
+        .iter()
+        .find(|s| s.run.trim() == TERMINAL)
+        .map(|s| s.keys.clone())
+        .unwrap_or_default()
+}
+
+/// Sets the quick terminal's keys: changes its shortcut, adds one, or removes it
+/// when `keys` is empty.
+fn set_terminal_keys(config: &mut Config, keys: String) {
+    let at = config
+        .shortcuts
+        .iter()
+        .position(|s| s.run.trim() == TERMINAL);
+    match (at, keys.trim().is_empty()) {
+        (Some(i), true) => {
+            config.shortcuts.remove(i);
+        }
+        (Some(i), false) => config.shortcuts[i].keys = keys,
+        (None, false) => config.shortcuts.push(Shortcut {
+            keys,
+            run: TERMINAL.to_owned(),
+        }),
+        (None, true) => {}
+    }
+}
+
+/// The keys written as the config spells them, from a key press; `None` for a key
+/// MenYou can't use.
+fn keys_of(key: egui::Key, m: egui::Modifiers) -> Option<String> {
+    use egui::Key as K;
+    let name = match key {
+        K::Comma => ",".to_owned(),
+        K::Minus => "-".to_owned(),
+        K::Period => ".".to_owned(),
+        K::Slash => "/".to_owned(),
+        K::Backtick => "`".to_owned(),
+        K::OpenBracket => "[".to_owned(),
+        K::Backslash => "\\".to_owned(),
+        K::CloseBracket => "]".to_owned(),
+        K::Quote => "'".to_owned(),
+        K::Semicolon => ";".to_owned(),
+        K::Equals => "=".to_owned(),
+        other => other.name().to_ascii_lowercase(),
+    };
+    let mut keys = String::new();
+    for (on, word) in [(m.ctrl, "ctrl+"), (m.alt, "alt+"), (m.shift, "shift+")] {
+        if on {
+            keys.push_str(word);
+        }
+    }
+    keys.push_str(&name);
+    Hotkey::parse(&keys).ok().map(|_| keys)
 }
 
 impl Settings {
@@ -97,6 +166,7 @@ impl Settings {
             modified: None,
             page: Page::Bar,
             new_pin: String::new(),
+            recording: None,
         };
         s.reload();
         s
@@ -205,6 +275,7 @@ impl eframe::App for Settings {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll();
         ui.ctx().request_repaint_after(POLL);
+        self.record(ui.ctx());
         egui::Panel::left("pages")
             .resizable(false)
             .exact_size(190.0)
@@ -226,7 +297,6 @@ impl eframe::App for Settings {
                 ui.add_enabled_ui(self.saved.is_some(), |ui| match self.page {
                     Page::Bar => self.bar_page(ui),
                     Page::Look => self.look_page(ui),
-                    Page::Pinned => self.pinned_page(ui),
                     Page::Shortcuts => self.shortcuts_page(ui),
                     Page::About => self.about_page(ui),
                 });
@@ -236,6 +306,43 @@ impl eframe::App for Settings {
 }
 
 impl Settings {
+    /// While a keys box records, the next key press (with its modifiers) fills it.
+    fn record(&mut self, ctx: &egui::Context) {
+        let Some(target) = self.recording else { return };
+        let pressed = ctx.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => Some((*key, *modifiers)),
+                _ => None,
+            })
+        });
+        let Some((key, modifiers)) = pressed else {
+            return;
+        };
+        self.recording = None;
+        if key == egui::Key::Escape {
+            return;
+        }
+        let Some(keys) = keys_of(key, modifiers) else {
+            // A key alone, such as a letter: keep waiting for one with a modifier.
+            self.recording = Some(target);
+            return;
+        };
+        match target {
+            Target::Launcher => self.edit.launcher.hotkey = keys,
+            Target::Terminal => set_terminal_keys(&mut self.edit, keys),
+            Target::Shortcut(i) => {
+                if let Some(s) = self.edit.shortcuts.get_mut(i) {
+                    s.keys = keys;
+                }
+            }
+        }
+    }
+
     fn actions(&mut self, ui: &mut egui::Ui) {
         let candidate = if self.dirty() {
             Some(self.candidate())
@@ -323,6 +430,10 @@ impl Settings {
             });
         ui.add_space(8.0);
         ui.weak("Height is at 100% scaling; MenYou scales it with each monitor.");
+        ui.add_space(12.0);
+        egui::CollapsingHeader::new("Pinned apps")
+            .default_open(false)
+            .show(ui, |ui| self.pinned_section(ui));
     }
 
     fn look_page(&mut self, ui: &mut egui::Ui) {
@@ -435,14 +546,13 @@ impl Settings {
             });
         ui.add_space(8.0);
         ui.weak(
-            "A theme sets the background, text and accent. What you set here wins over it. \
-             Your own themes go in the themes folder next to the config.",
+            "A theme sets the background, text and accent. Picking one resets those three, \
+             so the theme shows; what you change afterwards wins over it. Your own themes \
+             go in the themes folder next to the config.",
         );
     }
 
-    fn pinned_page(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Pinned apps");
-        ui.add_space(4.0);
+    fn pinned_section(&mut self, ui: &mut egui::Ui) {
         ui.weak("Kept on the bar in this order. Right-click an app on the bar to pin or unpin it there too.");
         ui.add_space(8.0);
         let pinned = &mut self.edit.pinned;
@@ -501,7 +611,11 @@ impl Settings {
     }
 
     fn shortcuts_page(&mut self, ui: &mut egui::Ui) {
-        let config = &mut self.edit;
+        let Self {
+            edit: config,
+            recording,
+            ..
+        } = self;
         ui.heading("Launcher and shortcuts");
         ui.add_space(8.0);
         egui::Grid::new("launcher")
@@ -509,17 +623,35 @@ impl Settings {
             .spacing([24.0, 12.0])
             .show(ui, |ui| {
                 ui.label("Launcher keys");
-                keys_edit(ui, &mut config.launcher.hotkey, DEFAULT_HOTKEY);
+                keys_edit(
+                    ui,
+                    &mut config.launcher.hotkey,
+                    DEFAULT_HOTKEY,
+                    Target::Launcher,
+                    recording,
+                );
                 ui.end_row();
-                ui.label("Quick terminal");
-                ui.add(
+                ui.label("Quick terminal keys");
+                let mut keys = terminal_keys(config);
+                let before = keys.clone();
+                keys_edit(ui, &mut keys, "none", Target::Terminal, recording);
+                if keys != before {
+                    set_terminal_keys(config, keys);
+                }
+                ui.end_row();
+                ui.label("Quick terminal program");
+                ui.add_sized(
+                    [360.0, 22.0],
                     egui::TextEdit::singleline(&mut config.terminal)
-                        .hint_text("Windows Terminal, else PowerShell")
-                        .desired_width(320.0),
+                        .hint_text("Windows Terminal, else PowerShell"),
                 );
                 ui.end_row();
             });
-        ui.weak("Give the quick terminal keys with a shortcut that runs command:terminal.");
+        ui.weak(
+            "The quick terminal keys bring the terminal to the front, start it, or minimize it. \
+             The program can be wt.exe, powershell.exe, or a path such as \
+             \"C:\\Program Files\\WezTerm\\wezterm-gui.exe\".",
+        );
         ui.add_space(16.0);
         ui.label(RichText::new("Shortcuts").strong());
         ui.add_space(4.0);
@@ -527,16 +659,23 @@ impl Settings {
         egui::Grid::new("shortcuts")
             .num_columns(3)
             .striped(true)
+            .min_col_width(60.0)
             .show(ui, |ui| {
                 ui.weak("Keys");
                 ui.weak("Opens");
                 ui.end_row();
                 for (i, shortcut) in config.shortcuts.iter_mut().enumerate() {
-                    keys_edit(ui, &mut shortcut.keys, "ctrl+alt+t");
-                    ui.add(
+                    keys_edit(
+                        ui,
+                        &mut shortcut.keys,
+                        "ctrl+alt+t",
+                        Target::Shortcut(i),
+                        recording,
+                    );
+                    ui.add_sized(
+                        [320.0, 22.0],
                         egui::TextEdit::singleline(&mut shortcut.run)
-                            .hint_text("app ID, path, URI, command:lock, script:name")
-                            .desired_width(300.0),
+                            .hint_text("app ID, path, URI, command:lock, script:name"),
                     );
                     if ui.small_button("Remove").clicked() {
                         remove = Some(i);
@@ -546,6 +685,7 @@ impl Settings {
             });
         if let Some(i) = remove {
             config.shortcuts.remove(i);
+            *recording = None;
         }
         if ui.button("Add a shortcut").clicked() {
             config.shortcuts.push(Shortcut {
@@ -554,7 +694,11 @@ impl Settings {
             });
         }
         ui.add_space(4.0);
-        ui.weak("Tip: in the launcher, Ctrl+Shift+C copies what a result opens.");
+        ui.weak(
+            "Record, then press the keys. The Windows key can't be recorded: type win+ yourself. \
+             Keys MenYou already uses (such as the launcher's) don't reach this window. \
+             In the launcher, Ctrl+Shift+C copies what a result opens.",
+        );
     }
 
     fn about_page(&mut self, ui: &mut egui::Ui) {
@@ -593,14 +737,35 @@ fn color_edit(ui: &mut egui::Ui, rgb: &mut Rgb) {
     }
 }
 
-/// A text box for keys, with the reason under it when they don't parse.
-fn keys_edit(ui: &mut egui::Ui, keys: &mut String, hint: &str) {
+/// A text box for keys with a Record button, and the reason under it when the
+/// keys don't parse.
+fn keys_edit(
+    ui: &mut egui::Ui,
+    keys: &mut String,
+    hint: &str,
+    target: Target,
+    recording: &mut Option<Target>,
+) {
     ui.vertical(|ui| {
-        ui.add(
-            egui::TextEdit::singleline(keys)
-                .hint_text(hint.to_owned())
-                .desired_width(160.0),
-        );
+        ui.horizontal(|ui| {
+            if *recording == Some(target) {
+                ui.add_sized(
+                    [170.0, 22.0],
+                    egui::Label::new(RichText::new("Press the keys…").italics()),
+                );
+                if ui.small_button("Cancel").clicked() {
+                    *recording = None;
+                }
+            } else {
+                ui.add_sized(
+                    [170.0, 22.0],
+                    egui::TextEdit::singleline(keys).hint_text(hint.to_owned()),
+                );
+                if ui.small_button("Record").clicked() {
+                    *recording = Some(target);
+                }
+            }
+        });
         if !keys.trim().is_empty()
             && let Err(e) = Hotkey::parse(keys)
         {
