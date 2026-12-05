@@ -95,7 +95,7 @@ It lets MenYou settle, samples it for 60 s and prints the table under [Resource 
 | 0. Foundations | Repo, CI, docs; a spike that reserves the screen edge, hides and restores Explorer's taskbar, and draws one glass window | Empty bar on every monitor under 15 MB idle, and the native taskbar always comes back |
 | 1. A bar you can live with | Pinned and running apps, start button, clock, tray, config with live reload, installer | Used as the only taskbar for a week |
 | 2. Launcher (v0.1) | App, Store app, settings and command search, global shortcuts, script commands | Under 30 MB and 0.1% CPU idle |
-| 3. Polish and nutch | Settings app, hover thumbnails, shared themes, the MenYou pipe, winget | nutch and MenYou run together with no tray or hotkey clashes |
+| 3. Polish | Settings app, hover previews and window picker, animations from MenYou's buttons, bar backgrounds and themes, quick terminal, winget | v0.3 under 30 MB idle (nutch work comes later) |
 | 4. Power features | File search, clipboard history, calculator, window actions, plugins | v1.0 |
 
 ## Docs

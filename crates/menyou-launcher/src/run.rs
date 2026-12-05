@@ -129,8 +129,29 @@ fn command_run(command: Command, places: &Places) -> Result<(), String> {
                 None,
             )
         }
+        Command::Settings => open_settings(&places.config),
         Command::Quit | Command::Terminal => Ok(()),
     }
+}
+
+/// Starts `menyou-settings.exe`, which sits next to `menyou.exe`, on `config`.
+pub fn open_settings(config: &Path) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // Resolved: winget starts MenYou through a link in another folder.
+    let settings = std::fs::canonicalize(&exe)
+        .unwrap_or(exe)
+        .with_file_name("menyou-settings.exe");
+    if !settings.is_file() {
+        return Err(format!("{} is missing", settings.display()));
+    }
+    let args = format!("--config {}", quote(&config.to_string_lossy()));
+    open(
+        &settings.to_string_lossy(),
+        Some(&args),
+        "open",
+        Show::Normal,
+        None,
+    )
 }
 
 fn script_run(folder: &Path, name: &str, admin: bool) -> Result<(), String> {

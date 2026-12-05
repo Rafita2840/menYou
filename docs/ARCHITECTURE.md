@@ -20,7 +20,7 @@ nutch ◄──► nutch link: hook client (port 18923) and \\.\pipe\menyou
 | `menyou-launcher` | Launcher sources and actions | Some |
 | `menyou-ext` | Script commands, later the plugin host | Some |
 | `menyou-ipc` | The named pipe protocol and a client library | Some |
-| `menyou-settings` | The settings app (separate process) | Yes |
+| `menyou-settings` | The settings app (separate process, egui/eframe with OpenGL, D13): edits a copy of the config and writes back only the top-level keys that changed | Yes |
 | `menyou-trayhook` | The tray hook library Explorer loads (D11): copies tray messages, nothing else | Yes |
 
 ## Windows APIs per feature

@@ -94,6 +94,7 @@ const MENU_OPEN: usize = 2;
 const MENU_PIN: usize = 3;
 const MENU_UNPIN: usize = 4;
 const MENU_CLOSE: usize = 5;
+const MENU_SETTINGS: usize = 6;
 /// The bar's background when Composition is unavailable (GDI, `0x00BBGGRR`).
 const BAR_COLOR: u32 = 0x001C_1C1C;
 
@@ -1115,11 +1116,16 @@ unsafe extern "system" fn bar_proc(
             match item_at(hwnd, x_of(lparam)) {
                 Some(Item::App(i)) => app_menu(hwnd, i),
                 Some(Item::Tray(i)) => press_tray(i, Press::Right),
-                _ => {
-                    if bar_menu(hwnd) == MENU_QUIT {
-                        post_control(WM_CLOSE);
+                _ => match bar_menu(hwnd) {
+                    MENU_QUIT => post_control(WM_CLOSE),
+                    MENU_SETTINGS => {
+                        let path = CONFIG_PATH.with_borrow(Clone::clone);
+                        if let Err(e) = menyou_launcher::open_settings(&path) {
+                            log::warn!("could not open the settings: {e}");
+                        }
                     }
-                }
+                    _ => {}
+                },
             }
             LRESULT(0)
         }
@@ -1285,6 +1291,8 @@ fn save_pinned(pinned: Vec<String>) {
 /// The bar's right-click menu. Returns the chosen item, or 0.
 fn bar_menu(hwnd: HWND) -> usize {
     show_menu(hwnd, |menu| unsafe {
+        let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Settings"));
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit MenYou"));
     })
 }

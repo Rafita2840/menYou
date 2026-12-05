@@ -5,6 +5,7 @@ The config lives in `%USERPROFILE%\.config\menyou\config.yaml`. Start MenYou wit
 - **First run** creates the file with the defaults.
 - **Live reload:** changes apply as soon as you save the file, with no restart.
 - **Mistakes are safe:** a file that doesn't parse, or has an unknown key or a value out of range, is refused as a whole. MenYou keeps the last good config and writes the reason, with the line, to `%LOCALAPPDATA%\menyou\logs\menyou.log`.
+- **Settings app:** "Settings" on the bar's right-click menu, or "MenYou settings" in the launcher, opens `menyou-settings.exe`, which edits every key below. Saving rewrites only the top-level keys you changed (`bar:`, `pinned:`, ...), so comments in the others stay; comments inside a changed key are lost. Changes made in the file while it is open show in the app.
 - **Completion in your editor:** MenYou writes `config.schema.json` next to the file on every start, and the file's first line points at it. VS Code with the YAML extension (and other editors using yaml-language-server) then completes and checks keys. `menyou --print-schema` prints the same schema.
 
 The Rust types are in `crates/menyou-core/src/config.rs`. A new key goes into those types, the settings app and this page in the same pull request.
@@ -79,7 +80,7 @@ Keys are written as modifiers and one key joined by `+`, in any order and case: 
 
 If another app already holds the keys, MenYou logs it and the launcher says so when you open it from the start button. The Claude desktop app's quick entry also uses `ctrl+alt+space` by default: change one of the two.
 
-The launcher finds installed apps (Start menu and Store), Windows settings pages, commands (`Lock`, `Sleep`, `Restart`, `Shut down`, `Sign out`, `Empty Recycle Bin`, `Open MenYou config`, `Open MenYou scripts folder`, `Quick terminal`, `Quit MenYou`) and your [script commands](EXTENSIONS.md). What you open most comes first. Under every search, "Ask Claude" opens a new chat with what you typed, ready to send: in the Claude app when it is installed (its `claude://` links), else on claude.ai.
+The launcher finds installed apps (Start menu and Store), Windows settings pages, commands (`Lock`, `Sleep`, `Restart`, `Shut down`, `Sign out`, `Empty Recycle Bin`, `Open MenYou config`, `MenYou settings`, `Open MenYou scripts folder`, `Quick terminal`, `Quit MenYou`) and your [script commands](EXTENSIONS.md). What you open most comes first. Under every search, "Ask Claude" opens a new chat with what you typed, ready to send: in the Claude app when it is installed (its `claude://` links), else on claude.ai.
 
 | Key | Does |
 |---|---|
@@ -98,7 +99,7 @@ A list of global keyboard shortcuts. Default: empty. Each entry has:
 | Key | Type | Meaning |
 |---|---|---|
 | `keys` | keys | Written as for `launcher.hotkey`. Two shortcuts, or a shortcut and the launcher, can't share keys. |
-| `run` | text | What it opens: an AppUserModelID or the path of a program, shortcut, file or folder; a URI such as `ms-settings:display` or `https://…`; `command:<name>` (`lock`, `sleep`, `restart`, `shutdown`, `signout`, `emptyrecyclebin`, `config`, `scripts`, `terminal`, `quit`); or `script:<file name>` for a script in the scripts folder. |
+| `run` | text | What it opens: an AppUserModelID or the path of a program, shortcut, file or folder; a URI such as `ms-settings:display` or `https://…`; `command:<name>` (`lock`, `sleep`, `restart`, `shutdown`, `signout`, `emptyrecyclebin`, `config`, `settings`, `scripts`, `terminal`, `quit`); or `script:<file name>` for a script in the scripts folder. |
 
 The easiest way to get a `run` value: find the thing in the launcher and press Ctrl+Shift+C.
 

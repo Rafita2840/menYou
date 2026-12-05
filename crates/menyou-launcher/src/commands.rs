@@ -15,6 +15,8 @@ pub enum Command {
     Config,
     /// Opens the folder MenYou reads script commands from.
     Scripts,
+    /// Opens the settings app (T26).
+    Settings,
     /// Brings up the quick terminal, or starts it (T30).
     Terminal,
     /// Quits MenYou; the Windows taskbar comes back.
@@ -44,6 +46,12 @@ const COMMANDS: &[(&str, Command, &str, &str)] = &[
         Command::Config,
         "Open MenYou config",
         "menyou settings yaml preferences",
+    ),
+    (
+        "settings",
+        Command::Settings,
+        "MenYou settings",
+        "menyou preferences options theme look bar",
     ),
     (
         "scripts",

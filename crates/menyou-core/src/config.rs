@@ -237,6 +237,39 @@ impl Config {
         )
     }
 
+    /// `text` (the file `old` was read from) rewritten to hold `self`: each
+    /// top-level key whose value changed is written again, and the others keep
+    /// their text and comments (T26).
+    pub fn write_over(&self, text: &str, old: &Config) -> String {
+        use serde_yaml_ng::{Mapping, Value};
+        let map = |c: &Config| match serde_yaml_ng::to_value(c) {
+            Ok(Value::Mapping(m)) => m,
+            _ => Mapping::new(),
+        };
+        let (before, after) = (map(old), map(self));
+        let mut out = text.to_owned();
+        let keys: Vec<&Value> = after.keys().chain(before.keys()).collect();
+        let mut done: Vec<&Value> = Vec::new();
+        for key in keys {
+            if done.contains(&key) {
+                continue;
+            }
+            done.push(key);
+            let Some(name) = key.as_str() else { continue };
+            let new = after.get(key);
+            if new == before.get(key) {
+                continue;
+            }
+            let block = new.map(|v| {
+                let mut one = Mapping::new();
+                one.insert(key.clone(), v.clone());
+                serde_yaml_ng::to_string(&one).unwrap_or_default()
+            });
+            out = crate::pins::set_block(&out, name, block.as_deref());
+        }
+        out
+    }
+
     /// The JSON Schema of a theme file, for editors.
     pub fn theme_schema_json() -> String {
         let schema = schemars::schema_for!(crate::theme::Theme);
@@ -357,6 +390,26 @@ mod tests {
             Config::from_yaml(&Config::default_file()).unwrap(),
             Config::default()
         );
+    }
+
+    #[test]
+    fn write_over_changes_only_what_changed() {
+        let text = "# mine\nbar:\n  height: 40 # tall\nlauncher:\n  hotkey: ctrl+alt+k # keep\n";
+        let old = Config::from_yaml(text).unwrap();
+        let mut new = old.clone();
+        new.terminal = "wezterm-gui.exe".into();
+        new.pinned = vec!["a.exe".into()];
+        let out = new.write_over(text, &old);
+        assert!(out.starts_with(text), "{out}");
+        assert_eq!(Config::from_yaml(&out).unwrap(), new);
+        let mut taller = new.clone();
+        taller.bar.height = 64;
+        taller.terminal.clear();
+        let out2 = taller.write_over(&out, &new);
+        assert!(out2.contains("hotkey: ctrl+alt+k # keep"), "{out2}");
+        assert!(!out2.contains("terminal"), "{out2}");
+        assert_eq!(Config::from_yaml(&out2).unwrap(), taller);
+        assert_eq!(old.write_over(text, &old), text);
     }
 
     #[test]
