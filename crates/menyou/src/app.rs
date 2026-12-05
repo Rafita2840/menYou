@@ -39,7 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, GetWindowRect, HMENU, HWND_TOPMOST,
     IDC_ARROW, KillTimer, LoadCursorW, MA_NOACTIVATE, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG,
     PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SW_SHOWNA,
-    SWP_NOACTIVATE, SetCoalescableTimer, SetForegroundWindow, SetWindowPos, ShowWindow,
+    SWP_NOACTIVATE, SetCoalescableTimer, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
     TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP,
     WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_LBUTTONDBLCLK,
     WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL, WM_POWERBROADCAST,
@@ -83,6 +83,9 @@ const TIMER_APPS: usize = 1;
 const SETTLE_MS: u32 = 40;
 /// Fires as the minute changes.
 const TIMER_CLOCK: usize = 2;
+/// On a bar: the pointer has rested on an app long enough to show its previews.
+const TIMER_PREVIEW: usize = 4;
+const PREVIEW_MS: u32 = 400;
 /// `PBT_APMRESUMEAUTOMATIC`: the PC woke up.
 const RESUMED: usize = 0x12;
 
@@ -913,7 +916,7 @@ unsafe extern "system" fn bar_proc(
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSEMOVE => {
             let item = item_at(hwnd, x_of(lparam));
-            with_bar(hwnd, |bar| {
+            let changed = with_bar(hwnd, |bar| {
                 if !bar.tracking.replace(true) {
                     let mut track = TRACKMOUSEEVENT {
                         cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -923,10 +926,15 @@ unsafe extern "system" fn bar_proc(
                     };
                     let _ = unsafe { TrackMouseEvent(&mut track) };
                 }
-                if bar.hover.replace(item) != item {
+                let changed = bar.hover.replace(item) != item;
+                if changed {
                     paint(bar);
                 }
+                changed
             });
+            if changed == Some(true) {
+                hover_changed(hwnd, item);
+            }
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
@@ -936,6 +944,18 @@ unsafe extern "system" fn bar_proc(
                     paint(bar);
                 }
             });
+            hover_changed(hwnd, None);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_PREVIEW => {
+            let _ = unsafe { KillTimer(Some(hwnd), TIMER_PREVIEW) };
+            let hovered = with_bar(hwnd, |bar| bar.hover.get()).flatten();
+            if let Some(Item::App(i)) = hovered
+                && slot(i).is_some_and(|s| s.running())
+                && crate::picker::showing().is_none()
+            {
+                open_picker(hwnd, i, crate::picker::Mode::Preview);
+            }
             LRESULT(0)
         }
         WM_LBUTTONDBLCLK => {
@@ -947,8 +967,11 @@ unsafe extern "system" fn bar_proc(
         }
         WM_LBUTTONUP => {
             // The bar never takes the focus, so a click on it does not close the
-            // picker by itself.
-            let picking = crate::picker::close();
+            // picker by itself. A preview just goes.
+            let _ = unsafe { KillTimer(Some(hwnd), TIMER_PREVIEW) };
+            let picking = crate::picker::close()
+                .filter(|(_, mode)| *mode == crate::picker::Mode::Pick)
+                .map(|(app, _)| app);
             if SKIP_UP.replace(false) {
                 return LRESULT(0);
             }
@@ -1018,12 +1041,14 @@ fn click_app(hwnd: HWND, i: usize, picking: Option<String>) {
         Click::Launch => launch::launch(slot.pin.as_deref().unwrap_or(&slot.app)),
         Click::Activate(window) => shell_apps::activate(window),
         Click::Minimize(window) => shell_apps::minimize(window),
-        Click::Pick => open_picker(hwnd, i, &slot, foreground),
+        Click::Pick => open_picker(hwnd, i, crate::picker::Mode::Pick),
     }
 }
 
 /// Opens the window picker over app `i`'s button on the bar `hwnd`.
-fn open_picker(hwnd: HWND, i: usize, slot: &menyou_core::apps::Slot, front: Option<isize>) {
+fn open_picker(hwnd: HWND, i: usize, mode: crate::picker::Mode) {
+    let Some(slot) = slot(i) else { return };
+    let front = APPS.with_borrow(|a| a.as_ref().and_then(Apps::foreground));
     let Some((anchor, icon)) = with_bar(hwnd, |bar| {
         let placed = bar
             .placed
@@ -1033,11 +1058,14 @@ fn open_picker(hwnd: HWND, i: usize, slot: &menyou_core::apps::Slot, front: Opti
             .copied()?;
         let mut rect = windows::Win32::Foundation::RECT::default();
         unsafe { GetWindowRect(hwnd, &mut rect) }.ok()?;
-        let above = edge() == Edge::Bottom;
+        let button = windows::Win32::Foundation::RECT {
+            left: rect.left + placed.x,
+            right: rect.left + placed.x + placed.width,
+            ..rect
+        };
         let anchor = crate::picker::Anchor {
-            center: rect.left + placed.x + placed.width / 2,
-            edge: if above { rect.top } else { rect.bottom },
-            above,
+            button,
+            above: edge() == Edge::Bottom,
             monitor: bar.monitor.rect,
             dpi: bar.monitor.dpi,
         };
@@ -1047,7 +1075,34 @@ fn open_picker(hwnd: HWND, i: usize, slot: &menyou_core::apps::Slot, front: Opti
     .flatten() else {
         return;
     };
-    crate::picker::open(&slot.app, &icon, &slot.windows, front, anchor);
+    crate::picker::open(mode, &slot.app, &icon, &slot.windows, front, anchor);
+}
+
+/// The pointer moved to `item` on the bar `hwnd`: show that app's previews after
+/// a moment, or at once when another app's are already showing (T25).
+fn hover_changed(hwnd: HWND, item: Option<Item>) {
+    use crate::picker::Mode;
+    unsafe {
+        let _ = KillTimer(Some(hwnd), TIMER_PREVIEW);
+    }
+    let running = match item {
+        Some(Item::App(i)) => slot(i).is_some_and(|s| s.running()).then_some(i),
+        _ => None,
+    };
+    let showing = crate::picker::showing();
+    match (running, showing) {
+        // The picker has the keyboard; leave it.
+        (_, Some((_, Mode::Pick))) => {}
+        (Some(i), Some((app, Mode::Preview))) => {
+            if slot(i).is_some_and(|s| !same_app(&s.app, &app)) {
+                open_picker(hwnd, i, Mode::Preview);
+            }
+        }
+        (Some(_), None) => unsafe {
+            SetTimer(Some(hwnd), TIMER_PREVIEW, PREVIEW_MS, None);
+        },
+        (None, _) => crate::picker::leave_soon(),
+    }
 }
 
 /// Starts another window of an app, as middle click and Shift+click do.
