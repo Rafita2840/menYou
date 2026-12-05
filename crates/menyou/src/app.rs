@@ -143,6 +143,8 @@ thread_local! {
     static EXPLORER_THREAD: Cell<Option<u32>> = const { Cell::new(None) };
     /// A double click on a tray icon was sent; the button-up after it is not a click.
     static SKIP_UP: Cell<bool> = const { Cell::new(false) };
+    /// Whether Windows has asked for a window's button yet, for a one-time log line.
+    static ASKED_MIN_RECT: Cell<bool> = const { Cell::new(false) };
     /// How many `shortcuts` are registered as hotkeys.
     static SHORTCUTS: Cell<i32> = const { Cell::new(0) };
 }
@@ -641,6 +643,66 @@ fn after_apps_changed() {
     paint_all();
 }
 
+/// Answers Windows' "where is this window's button?", so minimizing and restoring
+/// animate to and from MenYou's button rather than the hidden taskbar's (T27, T28).
+fn min_rect(lparam: LPARAM) -> LRESULT {
+    let info = lparam.0 as *mut shell_apps::ShellHookInfo;
+    if info.is_null() {
+        return LRESULT(0);
+    }
+    // SAFETY: Windows passes a SHELLHOOKINFO with this message.
+    let window = unsafe { (*info).hwnd }.0 as isize;
+    let Some(rect) = button_rect(window) else {
+        log::debug!("asked for the button of {window:#x}, which is not on a bar");
+        return LRESULT(0);
+    };
+    if !ASKED_MIN_RECT.replace(true) {
+        log::info!("Windows asks MenYou where windows' buttons are; animations will use them");
+    }
+    log::debug!(
+        "button of {window:#x}: {},{} to {},{}",
+        rect.left,
+        rect.top,
+        rect.right,
+        rect.bottom
+    );
+    // SAFETY: as above; the answer goes back in the same structure.
+    unsafe { (*info).rc = rect };
+    LRESULT(1)
+}
+
+/// The screen rectangle of the button that holds `window`, on the bar of the
+/// window's monitor; the start button when its app is not on the bar.
+fn button_rect(window: isize) -> Option<windows::Win32::Foundation::RECT> {
+    let i = APPS.with_borrow(|a| {
+        a.as_ref()?
+            .slots
+            .iter()
+            .position(|s| s.windows.contains(&window))
+    });
+    let monitor = monitors::of_window(window);
+    BARS.with_borrow(|bars| {
+        let bar = bars
+            .iter()
+            .find(|b| b.monitor.handle == monitor)
+            .or(bars.first())?;
+        let item = i.map_or(Item::Start, Item::App);
+        let placed = bar
+            .placed
+            .borrow()
+            .iter()
+            .find(|p| p.item == item)
+            .copied()?;
+        let mut rect = windows::Win32::Foundation::RECT::default();
+        unsafe { GetWindowRect(bar.hwnd, &mut rect) }.ok()?;
+        Some(windows::Win32::Foundation::RECT {
+            left: rect.left + placed.x,
+            right: rect.left + placed.x + placed.width,
+            ..rect
+        })
+    })
+}
+
 /// Reads the clock, redraws if it changed, and sets the timer for the next minute.
 fn tick_clock() {
     let (time, date, left_ms) = clock::now();
@@ -675,6 +737,9 @@ unsafe extern "system" fn control_proc(
                 start_tray();
             }
             LRESULT(0)
+        }
+        m if m != 0 && m == SHELL_MESSAGE.get() && wparam.0 == shell_apps::HSHELL_GETMINRECT => {
+            min_rect(lparam)
         }
         m if m != 0 && m == SHELL_MESSAGE.get() => {
             let window = lparam.0;

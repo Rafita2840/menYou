@@ -33,6 +33,9 @@ use windows::core::{BOOL, GUID, PWSTR, w};
 pub const HSHELL_WINDOWCREATED: usize = 1;
 pub const HSHELL_WINDOWDESTROYED: usize = 2;
 pub const HSHELL_WINDOWACTIVATED: usize = 4;
+/// Windows asks where a window's taskbar button is, to aim its minimize and
+/// restore animation; `lParam` points at a [`ShellHookInfo`] (T27).
+pub const HSHELL_GETMINRECT: usize = 5;
 pub const HSHELL_RUDEAPPACTIVATED: usize = 0x8004;
 pub const HSHELL_FLASH: usize = 0x8006;
 
@@ -224,6 +227,13 @@ fn found(window: HWND, own: u32, paths: &mut HashMap<u32, String>) -> Option<Fou
 pub fn foreground() -> isize {
     // SAFETY: no preconditions.
     unsafe { GetForegroundWindow() }.0 as isize
+}
+
+/// `SHELLHOOKINFO`: the window and, filled in by the answer, its button.
+#[repr(C)]
+pub struct ShellHookInfo {
+    pub hwnd: HWND,
+    pub rc: windows::Win32::Foundation::RECT,
 }
 
 /// Brings a window to the front, restoring it if it is minimized. Works from a
