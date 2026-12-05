@@ -91,9 +91,13 @@ impl Apps {
         self.regroup();
     }
 
-    /// Lists the windows again. Returns whether the slots changed.
-    pub fn refresh(&mut self) -> bool {
-        let found = shell_apps::list();
+    /// Takes a fresh window list from [`shell_apps::list`]. Returns whether the slots changed.
+    ///
+    /// The list is made by the caller, not here: making it calls into Explorer over COM,
+    /// and while that call waits this thread handles messages sent to it (tray updates,
+    /// for one). Those handlers borrow the apps, so the list must be made while the
+    /// apps are not borrowed.
+    pub fn refresh(&mut self, found: Vec<Found>) -> bool {
         // Known windows keep their places; new ones go last, the ones further back
         // first (the list comes front to back).
         self.windows

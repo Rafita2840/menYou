@@ -31,18 +31,17 @@ If MenYou exits or crashes, the Windows taskbar always comes back. If it ever do
 
 ## Resource use
 
-Measured with [`tools/perf.ps1`](tools/perf.ps1) on a release build, idle, 2 monitors, 12 logical processors (Phase 2, 2026-12-03: bars with start button, apps, tray and clock; measured after using the launcher):
+Measured with [`tools/perf.ps1`](tools/perf.ps1) on a release build, idle, 8 logical processors (Phase 2, 2026-12-04: bars with start button, apps, tray and clock; launcher icons preloaded):
 
 | Process | Private memory | CPU |
 |---|---|---|
-| `menyou` (bars and launcher) | 13.4 MB | 0.000% |
+| `menyou` (bars and launcher) | 21.4 MB | 0.006% |
 | watchdog | 1.1 MB | 0.000% |
-| **Total** | **14.4 MB** | **0.000%** |
+| **Total** | **22.5 MB** | **0.006%** |
 
-The launcher adds about 1.3 MB idle over Phase 1's 13.1 MB: its index of apps, settings and commands stays in memory so results show at once, while its window, results and icons are dropped when it closes. Phase 0's empty glass bars used 2.6 MB in total; most of the difference is Direct2D and the software Direct3D device that draw icons and text.
+The launcher's index of apps, settings and commands stays in memory so results show at once, and so do its icons: once the index is built, every entry's icon loads in the background, so searching never waits for them. That costs about 8 MB over the 14.4 MB measured before icons were preloaded. Its window and results are dropped when it closes. Phase 0's empty glass bars used 2.6 MB in total; most of the difference is Direct2D and the software Direct3D device that draw icons and text.
 
 The budget is under 30 MB and 0.1% CPU (D6).
-
 ## Requirements
 
 - Windows 11 23H2 or later (x64). Windows 10 is not supported.
@@ -57,6 +56,26 @@ cd menYou
 cargo build --release
 cargo test --workspace
 ```
+
+`cargo build --release` also builds `menyou_trayhook.dll` next to `menyou.exe`; the tray needs it, so build once before running.
+
+### Run
+
+```powershell
+cargo run --release -p menyou
+```
+
+The Windows taskbar hides while MenYou runs and comes back when it quits (Ctrl+C in the terminal, or Quit MenYou from the bar's right-click menu). Logs are in `%LOCALAPPDATA%\menyou\logs`.
+
+### Measure resource use
+
+With MenYou running, in another terminal:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/perf.ps1
+```
+
+It lets MenYou settle, samples it for 60 s and prints the table under [Resource use](#resource-use). Run it on every change that could affect idle cost.
 
 ## Roadmap
 

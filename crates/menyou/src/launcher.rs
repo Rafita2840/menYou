@@ -4,15 +4,17 @@
 //! anything else to Claude.
 //!
 //! The window, its query and its results exist only while it is open (D7); closing
-//! it drops them and the icons it loaded. The index of things to find is small and
+//! it drops them. Icons are kept: once the index is built the worker loads every
+//! entry's icon in the background, so searching shows them at once, and icons for
+//! the rows on screen jump that queue. The index of things to find is small and
 //! kept, so the window shows results at once; a worker thread rebuilds it at start
 //! and when the launcher opens after a while, so new apps and scripts appear without
 //! watching any folder.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -50,7 +52,7 @@ const ROWS: usize = 8;
 const REINDEX_AFTER: Duration = Duration::from_secs(30);
 /// The longest query kept.
 const MAX_QUERY: usize = 200;
-/// Prefix of the launcher's icon bitmaps, which go when it closes.
+/// Prefix of the launcher's icon bitmaps.
 pub const ICON_PREFIX: &str = "launcher:";
 
 /// Dark grey over the glass, a little denser than the bar's so text stays readable.
@@ -74,11 +76,43 @@ const ICON: f32 = 24.0;
 
 enum Job {
     Index(PathBuf),
-    Icon {
-        key: String,
-        target: String,
-        side: u32,
-    },
+    /// An icon a row on screen needs now.
+    Icon(IconJob),
+    /// Icons to load when nothing more urgent is waiting.
+    Preload(Vec<IconJob>),
+}
+
+struct IconJob {
+    key: String,
+    target: String,
+    side: u32,
+}
+
+/// The icon side for a monitor of this DPI.
+fn icon_side(dpi: u32) -> u32 {
+    Metrics {
+        s: dpi as f32 / 96.0,
+    }
+    .u(ICON) as u32
+}
+
+/// What an entry's icon is drawn from, and its bitmap key at `side`.
+fn icon_of(
+    e: &Entry,
+    side: u32,
+    places: &Places,
+    claude: Option<&String>,
+) -> Option<(String, String)> {
+    let target = match e.kind {
+        Kind::App => e.id.clone(),
+        Kind::Setting => SETTINGS_APP.to_owned(),
+        Kind::Script => menyou_launcher::scripts::file_of(&e.id)
+            .map(|f| places.scripts.join(f).to_string_lossy().into_owned())?,
+        Kind::Ask => claude?.clone(),
+        Kind::Command => return None,
+    };
+    let key = format!("{ICON_PREFIX}{side}:{}", target.to_lowercase());
+    Some((key, target))
 }
 
 /// Loaded icons by bitmap key; `None` when the shell had none.
@@ -118,7 +152,7 @@ struct State {
     /// The control window, told when the worker has something and when to quit.
     control: HWND,
     open: Option<Open>,
-    /// Icon keys asked for while open.
+    /// Icon keys already asked of the worker; their bitmaps outlive the window.
     asked: HashSet<String>,
     /// Why the launcher's shortcut does not work, shown when the launcher opens.
     hotkey_problem: Option<String>,
@@ -291,13 +325,10 @@ fn show() {
     }
 }
 
-/// Closes the window and lets go of its icons.
+/// Closes the window. Its icons stay loaded, so the next open shows them at once:
+/// asking the shell for them again on every open is what made them late.
 pub fn close() {
-    let Some(open) = with(|s| {
-        s.asked.clear();
-        s.open.take()
-    })
-    .flatten() else {
+    let Some(open) = with(|s| s.open.take()).flatten() else {
         return;
     };
     let Open { hwnd, surface, .. } = open;
@@ -305,11 +336,28 @@ pub fn close() {
     unsafe {
         let _ = DestroyWindow(hwnd);
     }
-    crate::app::with_renderer(|r| {
-        if let Some(painter) = r.and_then(Renderer::painter) {
-            painter.retain_bitmaps(|key| !key.starts_with(ICON_PREFIX));
-        }
-    });
+}
+
+/// Queues every entry's icon, at each monitor's size, behind any urgent ones.
+fn preload_icons(s: &State) {
+    let Some(worker) = &s.worker else { return };
+    let mut sides: Vec<u32> = monitors::all().iter().map(|m| icon_side(m.dpi)).collect();
+    sides.sort_unstable();
+    sides.dedup();
+    let claude = claude_app(&s.entries).map(|e| e.id.clone());
+    let claude = claude.as_ref();
+    let mut seen = HashSet::new();
+    let jobs: Vec<IconJob> = sides
+        .iter()
+        .flat_map(|&side| {
+            s.entries
+                .iter()
+                .filter_map(move |e| icon_of(e, side, &s.places, claude))
+                .map(move |(key, target)| IconJob { key, target, side })
+        })
+        .filter(|job| seen.insert(job.key.clone()))
+        .collect();
+    let _ = worker.jobs.send(Job::Preload(jobs));
 }
 
 /// The worker rebuilt the index.
@@ -323,6 +371,7 @@ pub fn on_index() {
         log::info!("launcher index: {} entries", entries.len());
         s.entries = entries;
         s.indexed = Some(Instant::now());
+        preload_icons(s);
         if s.open.is_some() {
             rerank(s);
             true
@@ -344,7 +393,8 @@ pub fn on_icons() {
             .unwrap_or_default()
     })
     .unwrap_or_default();
-    if loaded.is_empty() || !is_open() {
+    // Kept even when the window has closed meanwhile: their keys are marked as asked.
+    if loaded.is_empty() {
         return;
     }
     crate::app::with_renderer(|r| {
@@ -481,28 +531,20 @@ fn paint(s: &mut State) {
         .skip(open.scroll)
         .take(ROWS)
         .collect();
-    // What each visible row's icon is drawn from, and its bitmap key.
-    let icon_of = |e: &Entry| -> Option<(String, String)> {
-        let target = match e.kind {
-            Kind::App => e.id.clone(),
-            Kind::Setting => SETTINGS_APP.to_owned(),
-            Kind::Script => menyou_launcher::scripts::file_of(&e.id)
-                .map(|f| s.places.scripts.join(f).to_string_lossy().into_owned())?,
-            Kind::Ask => claude.clone()?,
-            Kind::Command => return None,
-        };
-        let key = format!("{ICON_PREFIX}{side}:{}", target.to_lowercase());
-        Some((key, target))
-    };
-    let icons: Vec<Option<(String, String)>> = visible.iter().map(|(_, e)| icon_of(e)).collect();
+    let icons: Vec<Option<(String, String)>> = visible
+        .iter()
+        .map(|(_, e)| icon_of(e, side, &s.places, claude.as_ref()))
+        .collect();
     if let Some(worker) = &s.worker {
         for (key, target) in icons.iter().flatten() {
+            // Asked even when it is queued for preload: the worker skips keys it has
+            // done, and otherwise this moves the icon ahead of the preload queue.
             if s.asked.insert(key.clone()) {
-                let _ = worker.jobs.send(Job::Icon {
+                let _ = worker.jobs.send(Job::Icon(IconJob {
                     key: key.clone(),
                     target: target.clone(),
                     side,
-                });
+                }));
             }
         }
     }
@@ -960,7 +1002,23 @@ fn work(
         // SAFETY: posting to the control window; fails harmlessly once it is gone.
         let _ = unsafe { PostMessageW(Some(window), message, WPARAM(0), LPARAM(0)) };
     };
-    while let Ok(job) = jobs.recv() {
+    // Icons waiting to preload, and keys already loaded (or found to have none).
+    let mut preload: VecDeque<IconJob> = VecDeque::new();
+    let mut done: HashSet<String> = HashSet::new();
+    loop {
+        // Anything sent comes before the preload queue, so icons on screen are not
+        // stuck behind hundreds of others.
+        let job = match jobs.try_recv() {
+            Ok(job) => job,
+            Err(TryRecvError::Disconnected) => break,
+            Err(TryRecvError::Empty) => match preload.pop_front() {
+                Some(icon) => Job::Icon(icon),
+                None => match jobs.recv() {
+                    Ok(job) => job,
+                    Err(_) => break,
+                },
+            },
+        };
         match job {
             Job::Index(scripts) => {
                 let started = Instant::now();
@@ -972,7 +1030,13 @@ fn work(
                 }
                 post(index);
             }
-            Job::Icon { key, target, side } => {
+            Job::Preload(icons) => {
+                preload.extend(icons.into_iter().filter(|i| !done.contains(&i.key)));
+            }
+            Job::Icon(IconJob { key, target, side }) => {
+                if !done.insert(key.clone()) {
+                    continue;
+                }
                 let pixels = icons::of_app(&target, side)
                     .inspect_err(|e| log::debug!("no launcher icon for {target}: {e}"))
                     .ok();
