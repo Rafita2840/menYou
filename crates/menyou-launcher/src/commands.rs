@@ -15,6 +15,8 @@ pub enum Command {
     Config,
     /// Opens the folder MenYou reads script commands from.
     Scripts,
+    /// Brings up the quick terminal, or starts it (T30).
+    Terminal,
     /// Quits MenYou; the Windows taskbar comes back.
     Quit,
 }
@@ -48,6 +50,12 @@ const COMMANDS: &[(&str, Command, &str, &str)] = &[
         Command::Scripts,
         "Open MenYou scripts folder",
         "menyou script commands",
+    ),
+    (
+        "terminal",
+        Command::Terminal,
+        "Quick terminal",
+        "quick terminal console shell command prompt cmd powershell",
     ),
     ("quit", Command::Quit, "Quit MenYou", "menyou exit close"),
 ];

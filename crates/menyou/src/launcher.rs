@@ -417,8 +417,10 @@ pub fn run_shortcut(run: &str) {
     let Some(places) = with(|s| s.places.clone()) else {
         return;
     };
-    if menyou_launcher::run(run, false, &places) == Ran::Quit {
-        quit();
+    match menyou_launcher::run(run, false, &places) {
+        Ran::Quit => quit(),
+        Ran::Terminal => crate::app::toggle_terminal(),
+        _ => {}
     }
 }
 
@@ -771,7 +773,12 @@ fn run_selected(admin: bool) {
     let ran = menyou_launcher::run(&entry.id, admin, &places);
     if ran == Ran::Quit {
         quit();
-    } else if ran == Ran::Done && entry.kind != Kind::Ask {
+        return;
+    }
+    if ran == Ran::Terminal {
+        crate::app::toggle_terminal();
+    }
+    if matches!(ran, Ran::Done | Ran::Terminal) && entry.kind != Kind::Ask {
         with(|s| {
             s.history.record(&entry.id, now());
             if let Some(path) = &s.history_path

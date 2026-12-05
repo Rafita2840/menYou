@@ -7,4 +7,5 @@ pub mod layout;
 pub mod look;
 pub mod pins;
 pub mod search;
+pub mod terminal;
 pub mod tray;

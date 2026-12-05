@@ -703,6 +703,49 @@ fn button_rect(window: isize) -> Option<windows::Win32::Foundation::RECT> {
     })
 }
 
+/// Brings up the quick terminal (T30): starts it when none of its windows is open,
+/// minimizes it when one is in front, else brings the latest one to the front.
+pub(crate) fn toggle_terminal() {
+    let command = CONFIG.with_borrow(|c| c.terminal.trim().to_owned());
+    let command = if command.is_empty() {
+        let installed = std::env::var_os("LOCALAPPDATA").is_some_and(|d| {
+            std::path::Path::new(&d)
+                .join(r"Microsoft\WindowsApps\wt.exe")
+                .exists()
+        });
+        menyou_core::terminal::default_command(installed).to_owned()
+    } else {
+        command
+    };
+    let (program, args) = menyou_core::terminal::split(&command);
+    let (windows, front) = APPS.with_borrow(|a| {
+        let Some(apps) = a.as_ref() else {
+            return (Vec::new(), None);
+        };
+        let windows: Vec<isize> = apps
+            .slots
+            .iter()
+            .filter(|s| menyou_core::terminal::is_terminal_window(&program, &s.app))
+            .flat_map(|s| s.windows.iter().copied())
+            .collect();
+        (windows, apps.foreground())
+    });
+    match windows.as_slice() {
+        [] => {
+            let args = (!args.is_empty()).then_some(args.as_str());
+            let expanded = menyou_shell::icons::expand(&program);
+            if let Err(e) = launch::execute(&expanded, args, "open", launch::Show::Normal, None) {
+                log::warn!("could not start the terminal `{command}`: {e}");
+            }
+        }
+        _ if front.is_some_and(|f| windows.contains(&f)) => {
+            shell_apps::minimize(front.expect("checked"));
+        }
+        // The window seen last, which is usually the one used last.
+        [.., last] => shell_apps::activate(*last),
+    }
+}
+
 /// Reads the clock, redraws if it changed, and sets the timer for the next minute.
 fn tick_clock() {
     let (time, date, left_ms) = clock::now();

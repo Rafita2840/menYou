@@ -26,6 +26,9 @@ shortcuts:
     run: Microsoft.WindowsTerminal_8wekyb3d8bbwe!App
   - keys: win+shift+l
     run: command:lock
+  - keys: ctrl+alt+enter
+    run: command:terminal
+terminal: wt.exe     # the quick terminal; empty means Windows Terminal or PowerShell
 pinned:
   - Microsoft.WindowsTerminal_8wekyb3d8bbwe!App
   - C:\Program Files\Mozilla Firefox\firefox.exe
@@ -75,7 +78,7 @@ Keys are written as modifiers and one key joined by `+`, in any order and case: 
 
 If another app already holds the keys, MenYou logs it and the launcher says so when you open it from the start button. The Claude desktop app's quick entry also uses `ctrl+alt+space` by default: change one of the two.
 
-The launcher finds installed apps (Start menu and Store), Windows settings pages, commands (`Lock`, `Sleep`, `Restart`, `Shut down`, `Sign out`, `Empty Recycle Bin`, `Open MenYou config`, `Open MenYou scripts folder`, `Quit MenYou`) and your [script commands](EXTENSIONS.md). What you open most comes first. Under every search, "Ask Claude" opens a new chat with what you typed, ready to send: in the Claude app when it is installed (its `claude://` links), else on claude.ai.
+The launcher finds installed apps (Start menu and Store), Windows settings pages, commands (`Lock`, `Sleep`, `Restart`, `Shut down`, `Sign out`, `Empty Recycle Bin`, `Open MenYou config`, `Open MenYou scripts folder`, `Quick terminal`, `Quit MenYou`) and your [script commands](EXTENSIONS.md). What you open most comes first. Under every search, "Ask Claude" opens a new chat with what you typed, ready to send: in the Claude app when it is installed (its `claude://` links), else on claude.ai.
 
 | Key | Does |
 |---|---|
@@ -94,6 +97,21 @@ A list of global keyboard shortcuts. Default: empty. Each entry has:
 | Key | Type | Meaning |
 |---|---|---|
 | `keys` | keys | Written as for `launcher.hotkey`. Two shortcuts, or a shortcut and the launcher, can't share keys. |
-| `run` | text | What it opens: an AppUserModelID or the path of a program, shortcut, file or folder; a URI such as `ms-settings:display` or `https://…`; `command:<name>` (`lock`, `sleep`, `restart`, `shutdown`, `signout`, `emptyrecyclebin`, `config`, `scripts`, `quit`); or `script:<file name>` for a script in the scripts folder. |
+| `run` | text | What it opens: an AppUserModelID or the path of a program, shortcut, file or folder; a URI such as `ms-settings:display` or `https://…`; `command:<name>` (`lock`, `sleep`, `restart`, `shutdown`, `signout`, `emptyrecyclebin`, `config`, `scripts`, `terminal`, `quit`); or `script:<file name>` for a script in the scripts folder. |
 
 The easiest way to get a `run` value: find the thing in the launcher and press Ctrl+Shift+C.
+
+## `terminal`
+
+The quick terminal: the command line `command:terminal` (and the launcher's "Quick terminal") starts. Default: empty, which means Windows Terminal (`wt.exe`) when it is installed, else PowerShell.
+
+`command:terminal` starts the terminal when none of its windows is open, brings the latest one to the front when one is, and minimizes it when it is already in front. Give it keys with a shortcut:
+
+```yaml
+terminal: '"C:\Program Files\WezTerm\wezterm-gui.exe"'
+shortcuts:
+  - keys: ctrl+alt+enter
+    run: command:terminal
+```
+
+Put the program in double quotes when its path has spaces; arguments follow it. Its windows are found by the program's file name, so name the program that owns the windows (`wezterm-gui.exe` rather than `wezterm.exe`). `wt.exe` finds Windows Terminal's windows.

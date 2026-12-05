@@ -23,6 +23,11 @@ pub struct Config {
     pub launcher: Launcher,
     /// Global keyboard shortcuts, each opening one thing the launcher can open.
     pub shortcuts: Vec<Shortcut>,
+    /// The quick terminal's command line, such as `wezterm-gui.exe` or
+    /// `"C:\\Program Files\\Alacritty\\alacritty.exe" -e pwsh`. Empty: Windows
+    /// Terminal when installed, else PowerShell. `command:terminal` brings it up.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub terminal: String,
 }
 
 /// The launcher: a search window for apps, settings pages, commands and scripts.
@@ -262,6 +267,13 @@ mod tests {
         assert!(colour.to_string().contains("#RRGGBB"), "{colour}");
         assert!(Config::from_yaml("bar:\n  background:\n    opacity: 2\n").is_err());
         assert!(Config::from_yaml("bar:\n  background:\n    style: wood\n").is_err());
+    }
+
+    #[test]
+    fn terminal_command() {
+        assert_eq!(Config::default().terminal, "");
+        let config = Config::from_yaml("terminal: wezterm-gui.exe\n").unwrap();
+        assert_eq!(config.terminal, "wezterm-gui.exe");
     }
 
     #[test]

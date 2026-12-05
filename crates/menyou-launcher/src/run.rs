@@ -27,6 +27,8 @@ pub enum Ran {
     Failed,
     /// `command:quit`: the app quits.
     Quit,
+    /// `command:terminal`: the app brings up its quick terminal.
+    Terminal,
 }
 
 /// Opens `id`: an AppUserModelID or path, a URI, `command:<name>` or
@@ -37,6 +39,7 @@ pub fn run(id: &str, admin: bool, places: &Places) -> Ran {
     let result = if id.starts_with("command:") {
         match commands::parse(id) {
             Some(Command::Quit) => return Ran::Quit,
+            Some(Command::Terminal) => return Ran::Terminal,
             Some(command) => command_run(command, places),
             None => Err(format!("there is no {id}")),
         }
@@ -126,7 +129,7 @@ fn command_run(command: Command, places: &Places) -> Result<(), String> {
                 None,
             )
         }
-        Command::Quit => Ok(()),
+        Command::Quit | Command::Terminal => Ok(()),
     }
 }
 
