@@ -1,0 +1,76 @@
+name: Release
+
+# Push a tag such as v0.2.0 whose version matches Cargo.toml. This builds MenYou,
+# makes a draft GitHub Release with the zip, its SHA-256 and winget manifests,
+# and leaves publishing to a maintainer. See docs/RELEASING.md.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - name: Check the tag matches the version
+        id: version
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          $line = Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1
+          $cargo = $line.Matches[0].Groups[1].Value
+          if ($cargo -ne $version) {
+            Write-Error "The tag says $version but Cargo.toml says $cargo. Bump the version in a pull request first."
+            exit 1
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - run: cargo test --workspace
+      - run: cargo build --release --workspace
+      - name: Zip and hash
+        id: zip
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $name = "menyou-$version-x64.zip"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -DestinationPath "dist/$name" -Path `
+            target/release/menyou.exe, target/release/menyou-settings.exe, `
+            target/release/menyou_trayhook.dll, LICENSE, README.md
+          $hash = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash
+          "$hash  $name" | Set-Content "dist/$name.sha256"
+          "name=$name" >> $env:GITHUB_OUTPUT
+          "hash=$hash" >> $env:GITHUB_OUTPUT
+      - name: Fill in the winget manifests
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $url = "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/${{ steps.zip.outputs.name }}"
+          $out = "dist/winget/$version"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Get-ChildItem packaging/winget/*.yaml | ForEach-Object {
+            (Get-Content $_ -Raw) `
+              -replace '\{\{VERSION\}\}', $version `
+              -replace '\{\{URL\}\}', $url `
+              -replace '\{\{SHA256\}\}', "${{ steps.zip.outputs.hash }}" |
+              Set-Content (Join-Path $out $_.Name) -NoNewline
+          }
+          Compress-Archive -DestinationPath "dist/winget-manifests-$version.zip" -Path "$out/*"
+      - name: Draft the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          gh release create "${{ github.ref_name }}" --draft --generate-notes `
+            --title "MenYou $version" `
+            "dist/${{ steps.zip.outputs.name }}" `
+            "dist/${{ steps.zip.outputs.name }}.sha256" `
+            "dist/winget-manifests-$version.zip"

@@ -26,3 +26,13 @@ Each task has a spec here and a GitHub issue (linked in the table). Specs say wh
 | [T20](https://github.com/Rafita2840/menYou/issues/31) | Script commands | 2 | extensions | [T16](https://github.com/Rafita2840/menYou/issues/27) |
 | [T21](https://github.com/Rafita2840/menYou/issues/32) | Global shortcuts | 2 | launcher | T17, T19, T20 |
 | [T22](https://github.com/Rafita2840/menYou/issues/33) | Phase 2 gate: v0.1 under 30 MB idle | 2 | infra | T16–T21 |
+| [T23](https://github.com/Rafita2840/menYou/issues/38) | Bar background styles: glass, solid, gradient, transparent | 3 | bar | [T04](https://github.com/Rafita2840/menYou/issues/6), [T09](https://github.com/Rafita2840/menYou/issues/18) |
+| [T24](https://github.com/Rafita2840/menYou/issues/39) | Pick a window when an app has several | 3 | bar | [T10](https://github.com/Rafita2840/menYou/issues/19) |
+| [T25](https://github.com/Rafita2840/menYou/issues/40) | Hover thumbnails | 3 | bar | [T24](https://github.com/Rafita2840/menYou/issues/39) |
+| [T26](https://github.com/Rafita2840/menYou/issues/41) | Settings app | 3 | settings | D13 |
+| [T27](https://github.com/Rafita2840/menYou/issues/42) | Spike: answer Windows' "where is this window's button" question | 3 | bar | [T10](https://github.com/Rafita2840/menYou/issues/19) |
+| [T28](https://github.com/Rafita2840/menYou/issues/43) | Minimize and restore animations from MenYou's buttons | 3 | bar | [T27](https://github.com/Rafita2840/menYou/issues/42) |
+| [T29](https://github.com/Rafita2840/menYou/issues/44) | Shared themes | 3 | config | [T23](https://github.com/Rafita2840/menYou/issues/38) |
+| [T30](https://github.com/Rafita2840/menYou/issues/45) | Quick terminal | 3 | launcher | [T21](https://github.com/Rafita2840/menYou/issues/32) |
+| [T31](https://github.com/Rafita2840/menYou/issues/46) | Publish on winget | 3 | infra | T23–T30 |
+| [T32](https://github.com/Rafita2840/menYou/issues/47) | Phase 3 gate: v0.3 under 30 MB idle | 3 | infra | T23–T31 |

@@ -11,8 +11,9 @@ use menyou_core::apps::{Click, same_app};
 use menyou_core::config::{self, Config, StartButton};
 use menyou_core::hotkey::Hotkey;
 use menyou_core::layout::{Item, Placed};
+use menyou_core::look::{self, Background, Style, Tone};
 use menyou_core::tray::{Area, Icon, parse};
-use menyou_render::{Renderer, Surface, Tint, accent_color, transparency_enabled};
+use menyou_render::{Fill, Renderer, Surface, Tint, accent_color, transparency_enabled};
 use menyou_shell::appbar::{self, Edge};
 use menyou_shell::apps as shell_apps;
 use menyou_shell::monitors::{self, Monitor};
@@ -35,15 +36,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, HMENU, HWND_TOPMOST, IDC_ARROW,
-    KillTimer, LoadCursorW, MA_NOACTIVATE, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SW_SHOWNA, SWP_NOACTIVATE,
-    SetCoalescableTimer, SetForegroundWindow, SetWindowPos, ShowWindow, TPM_BOTTOMALIGN,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_MBUTTONUP,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE,
-    WM_TIMECHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, GetWindowRect, HMENU, HWND_TOPMOST,
+    IDC_ARROW, KillTimer, LoadCursorW, MA_NOACTIVATE, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG,
+    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SW_SHOWNA,
+    SWP_NOACTIVATE, SetCoalescableTimer, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
+    TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP,
+    WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_LBUTTONDBLCLK,
+    WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL, WM_POWERBROADCAST,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
@@ -82,6 +83,9 @@ const TIMER_APPS: usize = 1;
 const SETTLE_MS: u32 = 40;
 /// Fires as the minute changes.
 const TIMER_CLOCK: usize = 2;
+/// On a bar: the pointer has rested on an app long enough to show its previews.
+const TIMER_PREVIEW: usize = 4;
+const PREVIEW_MS: u32 = 400;
 /// `PBT_APMRESUMEAUTOMATIC`: the PC woke up.
 const RESUMED: usize = 0x12;
 
@@ -90,13 +94,9 @@ const MENU_OPEN: usize = 2;
 const MENU_PIN: usize = 3;
 const MENU_UNPIN: usize = 4;
 const MENU_CLOSE: usize = 5;
+const MENU_SETTINGS: usize = 6;
 /// The bar's background when Composition is unavailable (GDI, `0x00BBGGRR`).
 const BAR_COLOR: u32 = 0x001C_1C1C;
-/// Windows 11's dark taskbar grey over the glass.
-const TINT: Tint = Tint {
-    rgb: 0x1C1C1C,
-    opacity: 0.72,
-};
 
 struct Bar {
     hwnd: HWND,
@@ -144,6 +144,8 @@ thread_local! {
     static EXPLORER_THREAD: Cell<Option<u32>> = const { Cell::new(None) };
     /// A double click on a tray icon was sent; the button-up after it is not a click.
     static SKIP_UP: Cell<bool> = const { Cell::new(false) };
+    /// Whether Windows has asked for a window's button yet, for a one-time log line.
+    static ASKED_MIN_RECT: Cell<bool> = const { Cell::new(false) };
     /// How many `shortcuts` are registered as hotkeys.
     static SHORTCUTS: Cell<i32> = const { Cell::new(0) };
 }
@@ -158,9 +160,47 @@ pub(crate) fn glass() -> bool {
     GLASS.get()
 }
 
-/// Windows' accent colour, `0xRRGGBB`.
+/// The accent colour, `0xRRGGBB`: the config's (`bar.accent`), else Windows'.
 pub(crate) fn accent() -> u32 {
-    ACCENT.get()
+    CONFIG.with_borrow(|c| c.bar.accent.rgb(ACCENT.get()))
+}
+
+/// The bar's background from the config (T23).
+fn fill(background: &Background) -> Fill {
+    let tint = |rgb: look::Rgb| Tint {
+        rgb: rgb.0,
+        opacity: background.opacity(),
+    };
+    match background.style {
+        Style::Glass => Fill::Glass(tint(background.color)),
+        Style::Solid => Fill::Solid(tint(background.color)),
+        Style::Gradient => Fill::Gradient {
+            stops: background.gradient().into_iter().map(tint).collect(),
+            vertical: background.direction == look::Direction::Vertical,
+        },
+        Style::Transparent => Fill::Clear,
+    }
+}
+
+fn bar_fill() -> Fill {
+    CONFIG.with_borrow(|c| fill(&c.bar.background))
+}
+
+/// Shows the configured background on every bar.
+fn set_backgrounds() {
+    let (fill, glass) = (bar_fill(), GLASS.get());
+    BARS.with_borrow(|bars| {
+        for surface in bars.iter().filter_map(|b| b.surface.as_ref()) {
+            if let Err(e) = surface.set(&fill, glass) {
+                log::warn!("could not change a bar's background: {e}");
+            }
+        }
+    });
+}
+
+/// Light or dark text on the bars.
+fn tone() -> Tone {
+    CONFIG.with_borrow(|c| look::tone(c.bar.text, &c.bar.background, GLASS.get()))
 }
 
 /// Starts MenYou and runs until it quits. Returns the process exit code.
@@ -323,6 +363,16 @@ fn create_windows_classes(instance: HINSTANCE) -> windows::core::Result<()> {
         ),
         ..Default::default()
     };
+    let picker = WNDCLASSW {
+        lpfnWndProc: Some(crate::picker::proc),
+        hInstance: instance,
+        lpszClassName: crate::picker::CLASS,
+        hCursor: cursor,
+        hbrBackground: HBRUSH(
+            unsafe { CreateSolidBrush(windows::Win32::Foundation::COLORREF(BAR_COLOR)) }.0,
+        ),
+        ..Default::default()
+    };
     let launcher = WNDCLASSW {
         lpfnWndProc: Some(crate::launcher::proc),
         hInstance: instance,
@@ -338,6 +388,7 @@ fn create_windows_classes(instance: HINSTANCE) -> windows::core::Result<()> {
             || RegisterClassW(&bar) == 0
             || RegisterClassW(&host) == 0
             || RegisterClassW(&launcher) == 0
+            || RegisterClassW(&picker) == 0
         {
             return Err(windows::core::Error::from_thread());
         }
@@ -416,7 +467,7 @@ fn build_bars(instance: HINSTANCE) {
         }
         let surface = RENDERER.with_borrow(|r| {
             r.as_ref()
-                .map(|r| r.attach(hwnd, TINT, GLASS.get()))
+                .map(|r| r.attach(hwnd, &bar_fill(), GLASS.get()))
                 .transpose()
                 .unwrap_or_else(|e| {
                     log::error!("could not give a bar its glass: {e}");
@@ -497,8 +548,10 @@ fn paint(bar: &Bar) {
                     slots: &apps.slots,
                     hover: bar.hover.get(),
                     clock,
-                    accent: ACCENT.get(),
+                    accent: accent(),
                     tray: &tray_keys,
+                    tone: tone(),
+                    shadow: CONFIG.with_borrow(|c| c.bar.background.style == Style::Transparent),
                 };
                 let placed = scene::paint(renderer, surface, width, height, &view);
                 bar.placed.replace(placed);
@@ -512,6 +565,8 @@ fn paint_all() {
 }
 
 fn destroy_bars() {
+    // The picker points at a bar's button.
+    crate::picker::close();
     for bar in BARS.take() {
         let Bar { hwnd, surface, .. } = bar;
         // Detach the visuals before their window goes.
@@ -584,7 +639,111 @@ fn after_apps_changed() {
             });
         }
     });
+    crate::picker::windows_changed();
     paint_all();
+}
+
+/// Answers Windows' "where is this window's button?", so minimizing and restoring
+/// animate to and from MenYou's button rather than the hidden taskbar's (T27, T28).
+fn min_rect(lparam: LPARAM) -> LRESULT {
+    let info = lparam.0 as *mut shell_apps::ShellHookInfo;
+    if info.is_null() {
+        return LRESULT(0);
+    }
+    // SAFETY: Windows passes a SHELLHOOKINFO with this message.
+    let window = unsafe { (*info).hwnd }.0 as isize;
+    let Some(rect) = button_rect(window) else {
+        log::debug!("asked for the button of {window:#x}, which is not on a bar");
+        return LRESULT(0);
+    };
+    if !ASKED_MIN_RECT.replace(true) {
+        log::info!("Windows asks MenYou where windows' buttons are; animations will use them");
+    }
+    log::debug!(
+        "button of {window:#x}: {},{} to {},{}",
+        rect.left,
+        rect.top,
+        rect.right,
+        rect.bottom
+    );
+    // SAFETY: as above; the answer goes back in the same structure.
+    unsafe { (*info).rc = rect };
+    LRESULT(1)
+}
+
+/// The screen rectangle of the button that holds `window`, on the bar of the
+/// window's monitor; the start button when its app is not on the bar.
+fn button_rect(window: isize) -> Option<windows::Win32::Foundation::RECT> {
+    let i = APPS.with_borrow(|a| {
+        a.as_ref()?
+            .slots
+            .iter()
+            .position(|s| s.windows.contains(&window))
+    });
+    let monitor = monitors::of_window(window);
+    BARS.with_borrow(|bars| {
+        let bar = bars
+            .iter()
+            .find(|b| b.monitor.handle == monitor)
+            .or(bars.first())?;
+        let item = i.map_or(Item::Start, Item::App);
+        let placed = bar
+            .placed
+            .borrow()
+            .iter()
+            .find(|p| p.item == item)
+            .copied()?;
+        let mut rect = windows::Win32::Foundation::RECT::default();
+        unsafe { GetWindowRect(bar.hwnd, &mut rect) }.ok()?;
+        Some(windows::Win32::Foundation::RECT {
+            left: rect.left + placed.x,
+            right: rect.left + placed.x + placed.width,
+            ..rect
+        })
+    })
+}
+
+/// Brings up the quick terminal (T30): starts it when none of its windows is open,
+/// minimizes it when one is in front, else brings the latest one to the front.
+pub(crate) fn toggle_terminal() {
+    let command = CONFIG.with_borrow(|c| c.terminal.trim().to_owned());
+    let command = if command.is_empty() {
+        let installed = std::env::var_os("LOCALAPPDATA").is_some_and(|d| {
+            std::path::Path::new(&d)
+                .join(r"Microsoft\WindowsApps\wt.exe")
+                .exists()
+        });
+        menyou_core::terminal::default_command(installed).to_owned()
+    } else {
+        command
+    };
+    let (program, args) = menyou_core::terminal::split(&command);
+    let (windows, front) = APPS.with_borrow(|a| {
+        let Some(apps) = a.as_ref() else {
+            return (Vec::new(), None);
+        };
+        let windows: Vec<isize> = apps
+            .slots
+            .iter()
+            .filter(|s| menyou_core::terminal::is_terminal_window(&program, &s.app))
+            .flat_map(|s| s.windows.iter().copied())
+            .collect();
+        (windows, apps.foreground())
+    });
+    match windows.as_slice() {
+        [] => {
+            let args = (!args.is_empty()).then_some(args.as_str());
+            let expanded = menyou_shell::icons::expand(&program);
+            if let Err(e) = launch::execute(&expanded, args, "open", launch::Show::Normal, None) {
+                log::warn!("could not start the terminal `{command}`: {e}");
+            }
+        }
+        _ if front.is_some_and(|f| windows.contains(&f)) => {
+            shell_apps::minimize(front.expect("checked"));
+        }
+        // The window seen last, which is usually the one used last.
+        [.., last] => shell_apps::activate(*last),
+    }
 }
 
 /// Reads the clock, redraws if it changed, and sets the timer for the next minute.
@@ -619,8 +778,12 @@ unsafe extern "system" fn control_proc(
                 taskbar::hide();
                 rebuild();
                 start_tray();
+                WATCH.with_borrow(|w| w.as_ref().map(shell_apps::Watch::claim_taskman));
             }
             LRESULT(0)
+        }
+        m if m != 0 && m == SHELL_MESSAGE.get() && wparam.0 == shell_apps::HSHELL_GETMINRECT => {
+            min_rect(lparam)
         }
         m if m != 0 && m == SHELL_MESSAGE.get() => {
             let window = lparam.0;
@@ -741,19 +904,15 @@ unsafe extern "system" fn control_proc(
         WM_SETTINGCHANGE => {
             // Cheap to read; covers "Transparency effects" and the accent colour.
             let glass = transparency_enabled();
-            if glass != GLASS.get() {
+            let glass_changed = glass != GLASS.get();
+            if glass_changed {
                 log::info!("transparency effects {}", if glass { "on" } else { "off" });
                 GLASS.set(glass);
-                BARS.with_borrow(|bars| {
-                    for surface in bars.iter().filter_map(|b| b.surface.as_ref()) {
-                        if let Err(e) = surface.set(TINT, glass) {
-                            log::warn!("could not switch the glass: {e}");
-                        }
-                    }
-                });
+                set_backgrounds();
             }
             let accent = accent_color();
-            if ACCENT.replace(accent) != accent {
+            // The text tone can follow the glass.
+            if ACCENT.replace(accent) != accent || glass_changed {
                 paint_all();
             }
             // The time or date format may have changed.
@@ -778,6 +937,7 @@ unsafe extern "system" fn control_proc(
             WATCH.take();
             TRAY_HOOK.take();
             crate::launcher::close();
+            crate::picker::close();
             destroy_bars();
             taskbar::restore();
             unsafe {
@@ -812,9 +972,20 @@ fn apply_config(new: Config) {
     if old.launcher != new.launcher || old.shortcuts != new.shortcuts {
         register_hotkeys();
     }
-    if old.bar != new.bar {
+    // The background and text colours change in place; the rest reshapes the bars.
+    let shape = |c: &Config| {
+        let mut bar = c.bar.clone();
+        bar.background = Background::default();
+        bar.text = look::Text::Auto;
+        bar.accent = look::Accent::Windows;
+        bar
+    };
+    if shape(&old) != shape(&new) {
         rebuild();
     } else {
+        if old.bar.background != new.bar.background {
+            set_backgrounds();
+        }
         paint_all();
     }
 }
@@ -855,7 +1026,7 @@ unsafe extern "system" fn bar_proc(
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSEMOVE => {
             let item = item_at(hwnd, x_of(lparam));
-            with_bar(hwnd, |bar| {
+            let changed = with_bar(hwnd, |bar| {
                 if !bar.tracking.replace(true) {
                     let mut track = TRACKMOUSEEVENT {
                         cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -865,10 +1036,15 @@ unsafe extern "system" fn bar_proc(
                     };
                     let _ = unsafe { TrackMouseEvent(&mut track) };
                 }
-                if bar.hover.replace(item) != item {
+                let changed = bar.hover.replace(item) != item;
+                if changed {
                     paint(bar);
                 }
+                changed
             });
+            if changed == Some(true) {
+                hover_changed(hwnd, item);
+            }
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
@@ -878,6 +1054,18 @@ unsafe extern "system" fn bar_proc(
                     paint(bar);
                 }
             });
+            hover_changed(hwnd, None);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == TIMER_PREVIEW => {
+            let _ = unsafe { KillTimer(Some(hwnd), TIMER_PREVIEW) };
+            let hovered = with_bar(hwnd, |bar| bar.hover.get()).flatten();
+            if let Some(Item::App(i)) = hovered
+                && slot(i).is_some_and(|s| s.running())
+                && crate::picker::showing().is_none()
+            {
+                open_picker(hwnd, i, crate::picker::Mode::Preview);
+            }
             LRESULT(0)
         }
         WM_LBUTTONDBLCLK => {
@@ -888,6 +1076,12 @@ unsafe extern "system" fn bar_proc(
             LRESULT(0)
         }
         WM_LBUTTONUP => {
+            // The bar never takes the focus, so a click on it does not close the
+            // picker by itself. A preview just goes.
+            let _ = unsafe { KillTimer(Some(hwnd), TIMER_PREVIEW) };
+            let picking = crate::picker::close()
+                .filter(|(_, mode)| *mode == crate::picker::Mode::Pick)
+                .map(|(app, _)| app);
             if SKIP_UP.replace(false) {
                 return LRESULT(0);
             }
@@ -903,12 +1097,13 @@ unsafe extern "system" fn bar_proc(
                 }
                 Some(Item::Clock) => launch::open_notifications(),
                 Some(Item::App(i)) if shift => open_new(i),
-                Some(Item::App(i)) => click_app(i),
+                Some(Item::App(i)) => click_app(hwnd, i, picking),
                 _ => {}
             }
             LRESULT(0)
         }
         WM_MBUTTONUP => {
+            crate::picker::close();
             match item_at(hwnd, x_of(lparam)) {
                 Some(Item::App(i)) => open_new(i),
                 Some(Item::Tray(i)) => press_tray(i, Press::Middle),
@@ -917,14 +1112,20 @@ unsafe extern "system" fn bar_proc(
             LRESULT(0)
         }
         WM_RBUTTONUP => {
+            crate::picker::close();
             match item_at(hwnd, x_of(lparam)) {
                 Some(Item::App(i)) => app_menu(hwnd, i),
                 Some(Item::Tray(i)) => press_tray(i, Press::Right),
-                _ => {
-                    if bar_menu(hwnd) == MENU_QUIT {
-                        post_control(WM_CLOSE);
+                _ => match bar_menu(hwnd) {
+                    MENU_QUIT => post_control(WM_CLOSE),
+                    MENU_SETTINGS => {
+                        let path = CONFIG_PATH.with_borrow(Clone::clone);
+                        if let Err(e) = menyou_launcher::open_settings(&path) {
+                            log::warn!("could not open the settings: {e}");
+                        }
                     }
-                }
+                    _ => {}
+                },
             }
             LRESULT(0)
         }
@@ -943,13 +1144,79 @@ fn slot(i: usize) -> Option<menyou_core::apps::Slot> {
     APPS.with_borrow(|apps| apps.as_ref().and_then(|a| a.slots.get(i).cloned()))
 }
 
-fn click_app(i: usize) {
+/// A left click on app `i` of the bar `hwnd`. `picking` is the app the window
+/// picker was open for: clicking its button again only closes the picker.
+fn click_app(hwnd: HWND, i: usize, picking: Option<String>) {
     let Some(slot) = slot(i) else { return };
+    if picking.is_some_and(|app| same_app(&app, &slot.app)) {
+        return;
+    }
     let foreground = APPS.with_borrow(|a| a.as_ref().and_then(Apps::foreground));
     match menyou_core::apps::click(&slot, foreground) {
         Click::Launch => launch::launch(slot.pin.as_deref().unwrap_or(&slot.app)),
         Click::Activate(window) => shell_apps::activate(window),
         Click::Minimize(window) => shell_apps::minimize(window),
+        Click::Pick => open_picker(hwnd, i, crate::picker::Mode::Pick),
+    }
+}
+
+/// Opens the window picker over app `i`'s button on the bar `hwnd`.
+fn open_picker(hwnd: HWND, i: usize, mode: crate::picker::Mode) {
+    let Some(slot) = slot(i) else { return };
+    let front = APPS.with_borrow(|a| a.as_ref().and_then(Apps::foreground));
+    let Some((anchor, icon)) = with_bar(hwnd, |bar| {
+        let placed = bar
+            .placed
+            .borrow()
+            .iter()
+            .find(|p| p.item == Item::App(i))
+            .copied()?;
+        let mut rect = windows::Win32::Foundation::RECT::default();
+        unsafe { GetWindowRect(hwnd, &mut rect) }.ok()?;
+        let button = windows::Win32::Foundation::RECT {
+            left: rect.left + placed.x,
+            right: rect.left + placed.x + placed.width,
+            ..rect
+        };
+        let anchor = crate::picker::Anchor {
+            button,
+            above: edge() == Edge::Bottom,
+            monitor: bar.monitor.rect,
+            dpi: bar.monitor.dpi,
+        };
+        let icon = crate::apps::icon_key(&slot.app, scene::icon_side(bar.size.get().1));
+        Some((anchor, icon))
+    })
+    .flatten() else {
+        return;
+    };
+    crate::picker::open(mode, &slot.app, &icon, &slot.windows, front, anchor);
+}
+
+/// The pointer moved to `item` on the bar `hwnd`: show that app's previews after
+/// a moment, or at once when another app's are already showing (T25).
+fn hover_changed(hwnd: HWND, item: Option<Item>) {
+    use crate::picker::Mode;
+    unsafe {
+        let _ = KillTimer(Some(hwnd), TIMER_PREVIEW);
+    }
+    let running = match item {
+        Some(Item::App(i)) => slot(i).is_some_and(|s| s.running()).then_some(i),
+        _ => None,
+    };
+    let showing = crate::picker::showing();
+    match (running, showing) {
+        // The picker has the keyboard; leave it.
+        (_, Some((_, Mode::Pick))) => {}
+        (Some(i), Some((app, Mode::Preview))) => {
+            if slot(i).is_some_and(|s| !same_app(&s.app, &app)) {
+                open_picker(hwnd, i, Mode::Preview);
+            }
+        }
+        (Some(_), None) => unsafe {
+            SetTimer(Some(hwnd), TIMER_PREVIEW, PREVIEW_MS, None);
+        },
+        (None, _) => crate::picker::leave_soon(),
     }
 }
 
@@ -1024,6 +1291,8 @@ fn save_pinned(pinned: Vec<String>) {
 /// The bar's right-click menu. Returns the chosen item, or 0.
 fn bar_menu(hwnd: HWND) -> usize {
     show_menu(hwnd, |menu| unsafe {
+        let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Settings"));
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Quit MenYou"));
     })
 }

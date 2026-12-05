@@ -40,6 +40,12 @@ pub fn all() -> Vec<Monitor> {
     list
 }
 
+/// The monitor a window is mostly on.
+pub fn of_window(handle: isize) -> HMONITOR {
+    // SAFETY: any handle is accepted; a stale one gives the nearest monitor.
+    unsafe { MonitorFromWindow(crate::apps::hwnd(handle), MONITOR_DEFAULTTONEAREST) }
+}
+
 /// The monitor you are working on: the front window's, else the pointer's.
 pub fn active() -> Option<Monitor> {
     // SAFETY: plain queries with valid out pointers.

@@ -27,6 +27,11 @@ pub fn load_or_create(path: &Path) -> Config {
     if let Err(e) = std::fs::write(dir.join("config.schema.json"), Config::schema_json()) {
         log::warn!("can't write the config schema: {e}");
     }
+    if let Err(e) = std::fs::write(dir.join("theme.schema.json"), Config::theme_schema_json()) {
+        log::warn!("can't write the theme schema: {e}");
+    }
+    // Made up front so the watcher sees theme files added later.
+    let _ = std::fs::create_dir_all(themes_dir(path));
     if !path.exists() {
         match std::fs::write(path, Config::default_file()) {
             Ok(()) => log::info!("created {}", path.display()),
@@ -45,7 +50,9 @@ fn read(path: &Path) -> Option<Config> {
             return None;
         }
     };
-    match Config::from_yaml(&text) {
+    let themes = themes_dir(path);
+    let load = |name: &str| std::fs::read_to_string(themes.join(format!("{name}.yaml"))).ok();
+    match Config::from_yaml_themed(&text, load) {
         Ok(config) => Some(config),
         Err(e) => {
             log::error!(
@@ -57,8 +64,14 @@ fn read(path: &Path) -> Option<Config> {
     }
 }
 
-/// Watches the file's folder (editors often replace the file rather than write it) and
-/// calls `on_change` with each new valid config. Keep the returned watcher alive.
+/// The folder theme files are read from: `themes` next to the config (T29).
+pub fn themes_dir(config: &Path) -> PathBuf {
+    config.parent().unwrap_or(Path::new(".")).join("themes")
+}
+
+/// Watches the file's folder (editors often replace the file rather than write it)
+/// and its `themes` folder, and calls `on_change` with each new valid config. Keep
+/// the returned watcher alive.
 pub fn watch(
     path: &Path,
     on_change: impl Fn(Config) + Send + 'static,
@@ -67,10 +80,12 @@ pub fn watch(
     let name = path.file_name()?.to_os_string();
     let handler = move |result: notify::Result<notify::Event>| {
         let Ok(event) = result else { return };
-        let ours = event
-            .paths
-            .iter()
-            .any(|p| p.file_name() == Some(name.as_os_str()));
+        let ours = event.paths.iter().any(|p| {
+            p.file_name() == Some(name.as_os_str())
+                || (p.parent().and_then(Path::file_name) == Some("themes".as_ref())
+                    && p.extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("yaml")))
+        });
         if ours
             && matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_))
             && let Some(config) = read(&file)
@@ -89,6 +104,12 @@ pub fn watch(
     if let Err(e) = watcher.watch(dir, RecursiveMode::NonRecursive) {
         log::warn!("config changes won't apply live: {e}");
         return None;
+    }
+    let themes = themes_dir(path);
+    if themes.is_dir()
+        && let Err(e) = watcher.watch(&themes, RecursiveMode::NonRecursive)
+    {
+        log::warn!("theme changes won't apply live: {e}");
     }
     Some(watcher)
 }

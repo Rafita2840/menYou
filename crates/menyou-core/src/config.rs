@@ -8,6 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::hotkey::Hotkey;
+use crate::look::{Accent, Background, Text};
 
 /// The MenYou config file. Missing keys take their defaults.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
@@ -22,6 +23,15 @@ pub struct Config {
     pub launcher: Launcher,
     /// Global keyboard shortcuts, each opening one thing the launcher can open.
     pub shortcuts: Vec<Shortcut>,
+    /// A theme for the bar's look: `glass`, `solid`, `light`, `oled`, or the name of a
+    /// file in the `themes` folder next to this file. Keys set here win over it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub theme: String,
+    /// The quick terminal's command line, such as `wezterm-gui.exe` or
+    /// `"C:\\Program Files\\Alacritty\\alacritty.exe" -e pwsh`. Empty: Windows
+    /// Terminal when installed, else PowerShell. `command:terminal` brings it up.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub terminal: String,
 }
 
 /// The launcher: a search window for apps, settings pages, commands and scripts.
@@ -69,6 +79,16 @@ pub struct Bar {
     pub alignment: Alignment,
     /// What the start button opens.
     pub start_button: StartButton,
+    /// What is drawn behind the bar: glass, a solid colour, a gradient or nothing.
+    // Left out of a new file while it is the default, so a theme can set it.
+    #[serde(skip_serializing_if = "is_default")]
+    pub background: Background,
+    /// The colour of the bar's text and glyphs: auto, light or dark.
+    #[serde(skip_serializing_if = "is_default")]
+    pub text: Text,
+    /// The colour of the start button and the active app's line: `windows` or #RRGGBB.
+    #[serde(skip_serializing_if = "is_default")]
+    pub accent: Accent,
 }
 
 impl Default for Bar {
@@ -78,8 +98,15 @@ impl Default for Bar {
             height: 48,
             alignment: Alignment::Center,
             start_button: StartButton::Launcher,
+            background: Background::default(),
+            text: Text::Auto,
+            accent: Accent::Windows,
         }
     }
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 /// A screen edge.
@@ -134,6 +161,26 @@ impl Config {
         Ok(config)
     }
 
+    /// Parses a config file's text with its theme laid under it. `load` reads
+    /// the text of a theme file by name.
+    pub fn from_yaml_themed(
+        text: &str,
+        load: impl Fn(&str) -> Option<String>,
+    ) -> Result<Self, ConfigError> {
+        // Parsed alone first, so mistakes in the file itself name their line.
+        let plain = Self::from_yaml(text)?;
+        let name = plain.theme.trim();
+        if name.is_empty() {
+            return Ok(plain);
+        }
+        let theme = crate::theme::text_of(name, load)?;
+        let merged = crate::theme::merge(text, &theme)?;
+        let config: Self = serde_yaml_ng::from_value(merged)
+            .map_err(|e| ConfigError(format!("theme `{name}`: {e}")))?;
+        config.check()?;
+        Ok(config)
+    }
+
     fn check(&self) -> Result<(), ConfigError> {
         if let Some(i) = self.pinned.iter().position(|p| p.trim().is_empty()) {
             return Err(ConfigError(format!("pinned item {} is empty", i + 1)));
@@ -144,6 +191,13 @@ impl Config {
                 self.bar.height,
                 HEIGHT_RANGE.start(),
                 HEIGHT_RANGE.end()
+            )));
+        }
+        if let Some(opacity) = self.bar.background.opacity
+            && !(0.0..=1.0).contains(&opacity)
+        {
+            return Err(ConfigError(format!(
+                "bar.background.opacity is {opacity}; it must be between 0 and 1"
             )));
         }
         let launcher = Hotkey::parse(&self.launcher.hotkey)
@@ -181,6 +235,45 @@ impl Config {
              # MenYou config. Every key: https://github.com/Rafita2840/menYou/blob/main/docs/CONFIG.md\n\
              # Changes apply as soon as you save.\n\n{body}"
         )
+    }
+
+    /// `text` (the file `old` was read from) rewritten to hold `self`: each
+    /// top-level key whose value changed is written again, and the others keep
+    /// their text and comments (T26).
+    pub fn write_over(&self, text: &str, old: &Config) -> String {
+        use serde_yaml_ng::{Mapping, Value};
+        let map = |c: &Config| match serde_yaml_ng::to_value(c) {
+            Ok(Value::Mapping(m)) => m,
+            _ => Mapping::new(),
+        };
+        let (before, after) = (map(old), map(self));
+        let mut out = text.to_owned();
+        let keys: Vec<&Value> = after.keys().chain(before.keys()).collect();
+        let mut done: Vec<&Value> = Vec::new();
+        for key in keys {
+            if done.contains(&key) {
+                continue;
+            }
+            done.push(key);
+            let Some(name) = key.as_str() else { continue };
+            let new = after.get(key);
+            if new == before.get(key) {
+                continue;
+            }
+            let block = new.map(|v| {
+                let mut one = Mapping::new();
+                one.insert(key.clone(), v.clone());
+                serde_yaml_ng::to_string(&one).unwrap_or_default()
+            });
+            out = crate::pins::set_block(&out, name, block.as_deref());
+        }
+        out
+    }
+
+    /// The JSON Schema of a theme file, for editors.
+    pub fn theme_schema_json() -> String {
+        let schema = schemars::schema_for!(crate::theme::Theme);
+        serde_json::to_string_pretty(&schema).unwrap_or_default() + "\n"
     }
 
     /// The JSON Schema of the config file, for editors.
@@ -226,6 +319,38 @@ mod tests {
     }
 
     #[test]
+    fn background_and_text() {
+        use crate::look::{Direction, Rgb, Style};
+        let config = Config::from_yaml(
+            "bar:\n  text: dark\n  background:\n    style: gradient\n    color: '#FFFFFF'\n    gradient_to: '#0078d4'\n    direction: vertical\n    opacity: 0.5\n",
+        )
+        .unwrap();
+        let b = &config.bar.background;
+        assert_eq!(b.style, Style::Gradient);
+        assert_eq!((b.color, b.gradient_to), (Rgb(0xFFFFFF), Rgb(0x0078D4)));
+        assert_eq!(b.direction, Direction::Vertical);
+        assert_eq!(b.opacity(), 0.5);
+        assert_eq!(config.bar.text, Text::Dark);
+        let partial = Config::from_yaml("bar:\n  background:\n    style: solid\n").unwrap();
+        assert_eq!(partial.bar.background.color, crate::look::DEFAULT_COLOR);
+    }
+
+    #[test]
+    fn bad_background_is_an_error() {
+        let colour = Config::from_yaml("bar:\n  background:\n    color: red\n").unwrap_err();
+        assert!(colour.to_string().contains("#RRGGBB"), "{colour}");
+        assert!(Config::from_yaml("bar:\n  background:\n    opacity: 2\n").is_err());
+        assert!(Config::from_yaml("bar:\n  background:\n    style: wood\n").is_err());
+    }
+
+    #[test]
+    fn terminal_command() {
+        assert_eq!(Config::default().terminal, "");
+        let config = Config::from_yaml("terminal: wezterm-gui.exe\n").unwrap();
+        assert_eq!(config.terminal, "wezterm-gui.exe");
+    }
+
+    #[test]
     fn pinned_list() {
         let config = Config::from_yaml("pinned:\n  - 'C:\\x\\a.exe'\n  - App!Id\n").unwrap();
         assert_eq!(config.pinned, [r"C:\x\a.exe", "App!Id"]);
@@ -268,6 +393,34 @@ mod tests {
     }
 
     #[test]
+    fn write_over_changes_only_what_changed() {
+        let text = "# mine\nbar:\n  height: 40 # tall\nlauncher:\n  hotkey: ctrl+alt+k # keep\n";
+        let old = Config::from_yaml(text).unwrap();
+        let mut new = old.clone();
+        new.terminal = "wezterm-gui.exe".into();
+        new.pinned = vec!["a.exe".into()];
+        let out = new.write_over(text, &old);
+        assert!(out.starts_with(text), "{out}");
+        assert_eq!(Config::from_yaml(&out).unwrap(), new);
+        let mut taller = new.clone();
+        taller.bar.height = 64;
+        taller.terminal.clear();
+        let out2 = taller.write_over(&out, &new);
+        assert!(out2.contains("hotkey: ctrl+alt+k # keep"), "{out2}");
+        assert!(!out2.contains("terminal"), "{out2}");
+        assert_eq!(Config::from_yaml(&out2).unwrap(), taller);
+        assert_eq!(old.write_over(text, &old), text);
+    }
+
+    #[test]
+    fn new_file_leaves_the_look_to_themes() {
+        let file = Config::default_file();
+        for key in ["background", "text:", "accent", "theme"] {
+            assert!(!file.contains(key), "{key} in\n{file}");
+        }
+    }
+
+    #[test]
     fn schema_lists_the_keys() {
         let schema = Config::schema_json();
         for key in [
@@ -282,6 +435,9 @@ mod tests {
             "hotkey",
             "shortcuts",
             "start_button",
+            "background",
+            "gradient_to",
+            "transparent",
         ] {
             assert!(schema.contains(key), "{key} missing from schema");
         }

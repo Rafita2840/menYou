@@ -1,0 +1,787 @@
+//! The settings window: pages for the bar, its look, pinned apps, shortcuts and
+//! the quick terminal. It edits a copy of the config and writes only the
+//! top-level keys that changed, so comments elsewhere in the file stay.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use eframe::egui::{self, Color32, RichText};
+use menyou_core::config::{
+    Alignment, Config, DEFAULT_HOTKEY, Edge, HEIGHT_RANGE, Shortcut, StartButton,
+};
+use menyou_core::hotkey::Hotkey;
+use menyou_core::look::{Accent, Direction, GLASS_OPACITY, Rgb, Style, Text};
+use menyou_core::theme::BUILT_IN;
+
+/// How often the file is checked for changes made elsewhere.
+const POLL: Duration = Duration::from_secs(1);
+const ERROR: Color32 = Color32::from_rgb(0xE8, 0x5C, 0x4A);
+
+/// `--config <file>`, else `MENYOU_CONFIG`, else MenYou's default place (D8).
+pub fn config_path(mut args: impl Iterator<Item = std::ffi::OsString>) -> PathBuf {
+    while let Some(arg) = args.next() {
+        if arg == "--config"
+            && let Some(path) = args.next()
+        {
+            return PathBuf::from(path);
+        }
+    }
+    std::env::var_os("MENYOU_CONFIG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            let home = std::env::var_os("USERPROFILE")
+                .map(PathBuf::from)
+                .unwrap_or_default();
+            home.join(".config").join("menyou").join("config.yaml")
+        })
+}
+
+pub fn run(path: PathBuf) -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("MenYou settings")
+            .with_inner_size([760.0, 560.0])
+            .with_min_inner_size([560.0, 400.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "MenYou settings",
+        options,
+        Box::new(|_| Ok(Box::new(Settings::open(path)))),
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Bar,
+    Look,
+    Shortcuts,
+    About,
+}
+
+const PAGES: &[(Page, &str)] = &[
+    (Page::Bar, "Bar"),
+    (Page::Look, "Look"),
+    (Page::Shortcuts, "Launcher and shortcuts"),
+    (Page::About, "About"),
+];
+
+struct Settings {
+    path: PathBuf,
+    /// The file as last read or written.
+    text: String,
+    /// What `text` holds, without its theme; `None` when the file has a mistake.
+    saved: Option<Config>,
+    /// The copy being edited.
+    edit: Config,
+    /// Why the file could not be read, or why the edit can't be saved.
+    problem: Option<String>,
+    /// The file changed on disk while there were unsaved edits.
+    changed_outside: bool,
+    modified: Option<SystemTime>,
+    page: Page,
+    new_pin: String,
+    /// The keys box waiting for a key press, if any.
+    recording: Option<Target>,
+}
+
+/// A keys box.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Launcher,
+    Terminal,
+    Shortcut(usize),
+}
+
+/// What runs the quick terminal.
+const TERMINAL: &str = "command:terminal";
+
+/// The keys of the shortcut that runs the quick terminal, or "".
+fn terminal_keys(config: &Config) -> String {
+    config
+        .shortcuts
+        .iter()
+        .find(|s| s.run.trim() == TERMINAL)
+        .map(|s| s.keys.clone())
+        .unwrap_or_default()
+}
+
+/// Sets the quick terminal's keys: changes its shortcut, adds one, or removes it
+/// when `keys` is empty.
+fn set_terminal_keys(config: &mut Config, keys: String) {
+    let at = config
+        .shortcuts
+        .iter()
+        .position(|s| s.run.trim() == TERMINAL);
+    match (at, keys.trim().is_empty()) {
+        (Some(i), true) => {
+            config.shortcuts.remove(i);
+        }
+        (Some(i), false) => config.shortcuts[i].keys = keys,
+        (None, false) => config.shortcuts.push(Shortcut {
+            keys,
+            run: TERMINAL.to_owned(),
+        }),
+        (None, true) => {}
+    }
+}
+
+/// The keys written as the config spells them, from a key press; `None` for a key
+/// MenYou can't use.
+fn keys_of(key: egui::Key, m: egui::Modifiers) -> Option<String> {
+    use egui::Key as K;
+    let name = match key {
+        K::Comma => ",".to_owned(),
+        K::Minus => "-".to_owned(),
+        K::Period => ".".to_owned(),
+        K::Slash => "/".to_owned(),
+        K::Backtick => "`".to_owned(),
+        K::OpenBracket => "[".to_owned(),
+        K::Backslash => "\\".to_owned(),
+        K::CloseBracket => "]".to_owned(),
+        K::Quote => "'".to_owned(),
+        K::Semicolon => ";".to_owned(),
+        K::Equals => "=".to_owned(),
+        other => other.name().to_ascii_lowercase(),
+    };
+    let mut keys = String::new();
+    for (on, word) in [(m.ctrl, "ctrl+"), (m.alt, "alt+"), (m.shift, "shift+")] {
+        if on {
+            keys.push_str(word);
+        }
+    }
+    keys.push_str(&name);
+    Hotkey::parse(&keys).ok().map(|_| keys)
+}
+
+impl Settings {
+    fn open(path: PathBuf) -> Self {
+        let mut s = Self {
+            path,
+            text: String::new(),
+            saved: None,
+            edit: Config::default(),
+            problem: None,
+            changed_outside: false,
+            modified: None,
+            page: Page::Bar,
+            new_pin: String::new(),
+            recording: None,
+        };
+        s.reload();
+        s
+    }
+
+    fn modified_now(&self) -> Option<SystemTime> {
+        std::fs::metadata(&self.path)
+            .and_then(|m| m.modified())
+            .ok()
+    }
+
+    /// Reads the file again, dropping unsaved edits.
+    fn reload(&mut self) {
+        self.modified = self.modified_now();
+        self.changed_outside = false;
+        self.text = std::fs::read_to_string(&self.path).unwrap_or_default();
+        match Config::from_yaml(&self.text) {
+            Ok(config) => {
+                self.edit = config.clone();
+                self.saved = Some(config);
+                self.problem = None;
+            }
+            Err(e) => {
+                self.saved = None;
+                self.problem = Some(format!(
+                    "{} has a mistake, so nothing can be saved until it is fixed: {e}",
+                    self.path.display()
+                ));
+            }
+        }
+    }
+
+    fn dirty(&self) -> bool {
+        self.saved.as_ref().is_some_and(|s| *s != self.edit)
+    }
+
+    fn themes_dir(&self) -> PathBuf {
+        self.path.parent().unwrap_or(Path::new(".")).join("themes")
+    }
+
+    /// The file's new text, or why the edit is refused.
+    fn candidate(&self) -> Result<String, String> {
+        let saved = self.saved.as_ref().ok_or("the file has a mistake")?;
+        let text = self.edit.write_over(&self.text, saved);
+        let themes = self.themes_dir();
+        Config::from_yaml_themed(&text, |name| {
+            std::fs::read_to_string(themes.join(format!("{name}.yaml"))).ok()
+        })
+        .map(|_| text)
+        .map_err(|e| e.to_string())
+    }
+
+    fn save(&mut self) {
+        match self.candidate() {
+            Ok(text) => {
+                if let Some(dir) = self.path.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                match std::fs::write(&self.path, &text) {
+                    Ok(()) => {
+                        self.text = text;
+                        self.saved = Some(self.edit.clone());
+                        self.modified = self.modified_now();
+                        self.changed_outside = false;
+                    }
+                    Err(e) => self.problem = Some(format!("Could not save: {e}")),
+                }
+            }
+            Err(e) => self.problem = Some(e),
+        }
+    }
+
+    /// Picks up changes made in the file while the app is open.
+    fn poll(&mut self) {
+        let now = self.modified_now();
+        if now == self.modified {
+            return;
+        }
+        if self.dirty() {
+            self.changed_outside = true;
+            self.modified = now;
+        } else {
+            self.reload();
+        }
+    }
+
+    fn theme_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = BUILT_IN.iter().map(|(n, _)| (*n).to_owned()).collect();
+        if let Ok(entries) = std::fs::read_dir(self.themes_dir()) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("yaml"))
+                    && let Some(stem) = path.file_stem()
+                {
+                    names.push(stem.to_string_lossy().into_owned());
+                }
+            }
+        }
+        names
+    }
+}
+
+impl eframe::App for Settings {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.poll();
+        ui.ctx().request_repaint_after(POLL);
+        self.record(ui.ctx());
+        egui::Panel::left("pages")
+            .resizable(false)
+            .exact_size(190.0)
+            .show(ui, |ui| {
+                ui.add_space(12.0);
+                ui.heading("MenYou");
+                ui.add_space(8.0);
+                for &(page, name) in PAGES {
+                    ui.selectable_value(&mut self.page, page, name);
+                }
+            });
+        egui::Panel::bottom("actions").show(ui, |ui| {
+            ui.add_space(6.0);
+            self.actions(ui);
+            ui.add_space(6.0);
+        });
+        egui::CentralPanel::default().show(ui, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.add_enabled_ui(self.saved.is_some(), |ui| match self.page {
+                    Page::Bar => self.bar_page(ui),
+                    Page::Look => self.look_page(ui),
+                    Page::Shortcuts => self.shortcuts_page(ui),
+                    Page::About => self.about_page(ui),
+                });
+            });
+        });
+    }
+}
+
+impl Settings {
+    /// While a keys box records, the next key press (with its modifiers) fills it.
+    fn record(&mut self, ctx: &egui::Context) {
+        let Some(target) = self.recording else { return };
+        let pressed = ctx.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => Some((*key, *modifiers)),
+                _ => None,
+            })
+        });
+        let Some((key, modifiers)) = pressed else {
+            return;
+        };
+        self.recording = None;
+        if key == egui::Key::Escape {
+            return;
+        }
+        let Some(keys) = keys_of(key, modifiers) else {
+            // A key alone, such as a letter: keep waiting for one with a modifier.
+            self.recording = Some(target);
+            return;
+        };
+        match target {
+            Target::Launcher => self.edit.launcher.hotkey = keys,
+            Target::Terminal => set_terminal_keys(&mut self.edit, keys),
+            Target::Shortcut(i) => {
+                if let Some(s) = self.edit.shortcuts.get_mut(i) {
+                    s.keys = keys;
+                }
+            }
+        }
+    }
+
+    fn actions(&mut self, ui: &mut egui::Ui) {
+        let candidate = if self.dirty() {
+            Some(self.candidate())
+        } else {
+            None
+        };
+        if let Some(problem) = &self.problem
+            && self.saved.is_none()
+        {
+            ui.colored_label(ERROR, problem);
+        }
+        if let Some(Err(e)) = &candidate {
+            ui.colored_label(ERROR, e);
+        }
+        if self.changed_outside {
+            ui.colored_label(
+                ERROR,
+                "The file changed outside the app. Reload to see it, or save to keep your edits.",
+            );
+        }
+        ui.horizontal(|ui| {
+            let can_save = matches!(candidate, Some(Ok(_)));
+            if ui
+                .add_enabled(can_save, egui::Button::new("Save"))
+                .clicked()
+            {
+                self.save();
+            }
+            if ui
+                .add_enabled(
+                    self.dirty() || self.changed_outside,
+                    egui::Button::new("Undo changes"),
+                )
+                .clicked()
+            {
+                self.reload();
+            }
+            if self.dirty() {
+                ui.weak("Unsaved changes");
+            } else if self.saved.is_some() {
+                ui.weak("Saved. MenYou applies changes as soon as they are saved.");
+            } else if ui.button("Reload").clicked() {
+                self.reload();
+            }
+        });
+    }
+
+    fn bar_page(&mut self, ui: &mut egui::Ui) {
+        let bar = &mut self.edit.bar;
+        ui.heading("Bar");
+        ui.add_space(8.0);
+        egui::Grid::new("bar")
+            .num_columns(2)
+            .spacing([24.0, 12.0])
+            .show(ui, |ui| {
+                ui.label("Position");
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut bar.position, Edge::Bottom, "Bottom");
+                    ui.radio_value(&mut bar.position, Edge::Top, "Top");
+                });
+                ui.end_row();
+                ui.label("Height");
+                ui.add(egui::Slider::new(&mut bar.height, HEIGHT_RANGE).suffix(" px"));
+                ui.end_row();
+                ui.label("Apps");
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut bar.alignment, Alignment::Center, "Centred");
+                    ui.radio_value(&mut bar.alignment, Alignment::Left, "Left");
+                });
+                ui.end_row();
+                ui.label("Start button opens");
+                ui.horizontal(|ui| {
+                    ui.radio_value(
+                        &mut bar.start_button,
+                        StartButton::Launcher,
+                        "MenYou's launcher",
+                    );
+                    ui.radio_value(
+                        &mut bar.start_button,
+                        StartButton::Windows,
+                        "Windows' Start menu",
+                    );
+                });
+                ui.end_row();
+            });
+        ui.add_space(8.0);
+        ui.weak("Height is at 100% scaling; MenYou scales it with each monitor.");
+        ui.add_space(12.0);
+        egui::CollapsingHeader::new("Pinned apps")
+            .default_open(false)
+            .show(ui, |ui| self.pinned_section(ui));
+    }
+
+    fn look_page(&mut self, ui: &mut egui::Ui) {
+        let themes = self.theme_names();
+        let config = &mut self.edit;
+        ui.heading("Look");
+        ui.add_space(8.0);
+        egui::Grid::new("look")
+            .num_columns(2)
+            .spacing([24.0, 12.0])
+            .show(ui, |ui| {
+                ui.label("Theme");
+                let shown = if config.theme.is_empty() {
+                    "None"
+                } else {
+                    config.theme.as_str()
+                };
+                egui::ComboBox::from_id_salt("theme")
+                    .selected_text(shown.to_owned())
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut config.theme, String::new(), "None");
+                        for name in &themes {
+                            ui.selectable_value(&mut config.theme, name.clone(), name.as_str());
+                        }
+                    });
+                ui.end_row();
+
+                let b = &mut config.bar.background;
+                ui.label("Background");
+                egui::ComboBox::from_id_salt("style")
+                    .selected_text(style_name(b.style))
+                    .show_ui(ui, |ui| {
+                        for style in [
+                            Style::Glass,
+                            Style::Solid,
+                            Style::Gradient,
+                            Style::Transparent,
+                        ] {
+                            ui.selectable_value(&mut b.style, style, style_name(style));
+                        }
+                    });
+                ui.end_row();
+                if b.style != Style::Transparent {
+                    ui.label(if b.style == Style::Gradient {
+                        "From"
+                    } else {
+                        "Colour"
+                    });
+                    color_edit(ui, &mut b.color);
+                    ui.end_row();
+                    if b.style == Style::Gradient {
+                        ui.label("To");
+                        color_edit(ui, &mut b.gradient_to);
+                        ui.end_row();
+                        ui.label("Direction");
+                        ui.horizontal(|ui| {
+                            ui.radio_value(
+                                &mut b.direction,
+                                Direction::Horizontal,
+                                "Left to right",
+                            );
+                            ui.radio_value(&mut b.direction, Direction::Vertical, "Top to bottom");
+                        });
+                        ui.end_row();
+                    }
+                    ui.label("Opacity");
+                    ui.horizontal(|ui| {
+                        let mut own = b.opacity.is_some();
+                        if ui.checkbox(&mut own, "Set").changed() {
+                            b.opacity = own.then(|| b.opacity());
+                        }
+                        match &mut b.opacity {
+                            Some(value) => {
+                                ui.add(egui::Slider::new(value, 0.0..=1.0));
+                            }
+                            None => {
+                                let default = if b.style == Style::Glass {
+                                    GLASS_OPACITY
+                                } else {
+                                    1.0
+                                };
+                                ui.weak(format!("Style default ({default})"));
+                            }
+                        }
+                    });
+                    ui.end_row();
+                }
+                ui.label("Text");
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut config.bar.text, Text::Auto, "Automatic");
+                    ui.radio_value(&mut config.bar.text, Text::Light, "Light");
+                    ui.radio_value(&mut config.bar.text, Text::Dark, "Dark");
+                });
+                ui.end_row();
+                ui.label("Accent");
+                ui.horizontal(|ui| {
+                    let mut follow = config.bar.accent == Accent::Windows;
+                    if ui.checkbox(&mut follow, "Windows' accent colour").changed() {
+                        config.bar.accent = if follow {
+                            Accent::Windows
+                        } else {
+                            Accent::Color(Rgb(0x0078D4))
+                        };
+                    }
+                    if let Accent::Color(rgb) = &mut config.bar.accent {
+                        color_edit(ui, rgb);
+                    }
+                });
+                ui.end_row();
+            });
+        ui.add_space(8.0);
+        ui.weak(
+            "A theme sets the background, text and accent. Picking one resets those three, \
+             so the theme shows; what you change afterwards wins over it. Your own themes \
+             go in the themes folder next to the config.",
+        );
+    }
+
+    fn pinned_section(&mut self, ui: &mut egui::Ui) {
+        ui.weak("Kept on the bar in this order. Right-click an app on the bar to pin or unpin it there too.");
+        ui.add_space(8.0);
+        let pinned = &mut self.edit.pinned;
+        let mut action: Option<(usize, i32)> = None;
+        egui::Grid::new("pinned")
+            .num_columns(2)
+            .striped(true)
+            .show(ui, |ui| {
+                let n = pinned.len();
+                for (i, entry) in pinned.iter().enumerate() {
+                    ui.label(entry.as_str());
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(i > 0, egui::Button::new("Up").small())
+                            .clicked()
+                        {
+                            action = Some((i, -1));
+                        }
+                        if ui
+                            .add_enabled(i + 1 < n, egui::Button::new("Down").small())
+                            .clicked()
+                        {
+                            action = Some((i, 1));
+                        }
+                        if ui.small_button("Remove").clicked() {
+                            action = Some((i, 0));
+                        }
+                    });
+                    ui.end_row();
+                }
+            });
+        match action {
+            Some((i, 0)) => {
+                pinned.remove(i);
+            }
+            Some((i, d)) => pinned.swap(i, (i as i32 + d) as usize),
+            None => {}
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.new_pin)
+                    .hint_text("AppUserModelID or path of a program or shortcut")
+                    .desired_width(380.0),
+            );
+            let entry = self.new_pin.trim().to_owned();
+            if ui
+                .add_enabled(!entry.is_empty(), egui::Button::new("Pin"))
+                .clicked()
+            {
+                pinned.push(entry);
+                self.new_pin.clear();
+            }
+        });
+        ui.weak("Tip: in the launcher, Ctrl+Shift+C copies an app's ID.");
+    }
+
+    fn shortcuts_page(&mut self, ui: &mut egui::Ui) {
+        let Self {
+            edit: config,
+            recording,
+            ..
+        } = self;
+        ui.heading("Launcher and shortcuts");
+        ui.add_space(8.0);
+        egui::Grid::new("launcher")
+            .num_columns(2)
+            .spacing([24.0, 12.0])
+            .show(ui, |ui| {
+                ui.label("Launcher keys");
+                keys_edit(
+                    ui,
+                    &mut config.launcher.hotkey,
+                    DEFAULT_HOTKEY,
+                    Target::Launcher,
+                    recording,
+                );
+                ui.end_row();
+                ui.label("Quick terminal keys");
+                let mut keys = terminal_keys(config);
+                let before = keys.clone();
+                keys_edit(ui, &mut keys, "none", Target::Terminal, recording);
+                if keys != before {
+                    set_terminal_keys(config, keys);
+                }
+                ui.end_row();
+                ui.label("Quick terminal program");
+                ui.add_sized(
+                    [360.0, 22.0],
+                    egui::TextEdit::singleline(&mut config.terminal)
+                        .hint_text("Windows Terminal, else PowerShell"),
+                );
+                ui.end_row();
+            });
+        ui.weak(
+            "The quick terminal keys bring the terminal to the front, start it, or minimize it. \
+             The program can be wt.exe, powershell.exe, or a path such as \
+             \"C:\\Program Files\\WezTerm\\wezterm-gui.exe\".",
+        );
+        ui.add_space(16.0);
+        ui.label(RichText::new("Shortcuts").strong());
+        ui.add_space(4.0);
+        let mut remove = None;
+        egui::Grid::new("shortcuts")
+            .num_columns(3)
+            .striped(true)
+            .min_col_width(60.0)
+            .show(ui, |ui| {
+                ui.weak("Keys");
+                ui.weak("Opens");
+                ui.end_row();
+                for (i, shortcut) in config.shortcuts.iter_mut().enumerate() {
+                    keys_edit(
+                        ui,
+                        &mut shortcut.keys,
+                        "ctrl+alt+t",
+                        Target::Shortcut(i),
+                        recording,
+                    );
+                    ui.add_sized(
+                        [320.0, 22.0],
+                        egui::TextEdit::singleline(&mut shortcut.run)
+                            .hint_text("app ID, path, URI, command:lock, script:name"),
+                    );
+                    if ui.small_button("Remove").clicked() {
+                        remove = Some(i);
+                    }
+                    ui.end_row();
+                }
+            });
+        if let Some(i) = remove {
+            config.shortcuts.remove(i);
+            *recording = None;
+        }
+        if ui.button("Add a shortcut").clicked() {
+            config.shortcuts.push(Shortcut {
+                keys: String::new(),
+                run: String::new(),
+            });
+        }
+        ui.add_space(4.0);
+        ui.weak(
+            "Record, then press the keys. The Windows key can't be recorded: type win+ yourself. \
+             Keys MenYou already uses (such as the launcher's) don't reach this window. \
+             In the launcher, Ctrl+Shift+C copies what a result opens.",
+        );
+    }
+
+    fn about_page(&mut self, ui: &mut egui::Ui) {
+        ui.heading("About MenYou");
+        ui.add_space(8.0);
+        ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+        ui.hyperlink("https://github.com/Rafita2840/menYou");
+        ui.add_space(12.0);
+        ui.label(format!("Config: {}", self.path.display()));
+        ui.horizontal(|ui| {
+            if ui.button("Show the config file").clicked() {
+                open_in_explorer(&self.path, true);
+            }
+            if ui.button("Open the logs folder").clicked()
+                && let Some(local) = std::env::var_os("LOCALAPPDATA")
+            {
+                open_in_explorer(&PathBuf::from(local).join("menyou").join("logs"), false);
+            }
+        });
+    }
+}
+
+fn style_name(style: Style) -> &'static str {
+    match style {
+        Style::Glass => "Glass",
+        Style::Solid => "Solid colour",
+        Style::Gradient => "Gradient",
+        Style::Transparent => "Transparent",
+    }
+}
+
+fn color_edit(ui: &mut egui::Ui, rgb: &mut Rgb) {
+    let mut c = [(rgb.0 >> 16) as u8, (rgb.0 >> 8) as u8, rgb.0 as u8];
+    if ui.color_edit_button_srgb(&mut c).changed() {
+        rgb.0 = (u32::from(c[0]) << 16) | (u32::from(c[1]) << 8) | u32::from(c[2]);
+    }
+}
+
+/// A text box for keys with a Record button, and the reason under it when the
+/// keys don't parse.
+fn keys_edit(
+    ui: &mut egui::Ui,
+    keys: &mut String,
+    hint: &str,
+    target: Target,
+    recording: &mut Option<Target>,
+) {
+    ui.vertical(|ui| {
+        ui.horizontal(|ui| {
+            if *recording == Some(target) {
+                ui.add_sized(
+                    [170.0, 22.0],
+                    egui::Label::new(RichText::new("Press the keys…").italics()),
+                );
+                if ui.small_button("Cancel").clicked() {
+                    *recording = None;
+                }
+            } else {
+                ui.add_sized(
+                    [170.0, 22.0],
+                    egui::TextEdit::singleline(keys).hint_text(hint.to_owned()),
+                );
+                if ui.small_button("Record").clicked() {
+                    *recording = Some(target);
+                }
+            }
+        });
+        if !keys.trim().is_empty()
+            && let Err(e) = Hotkey::parse(keys)
+        {
+            ui.colored_label(ERROR, e.to_string());
+        }
+    });
+}
+
+fn open_in_explorer(path: &Path, select: bool) {
+    let mut command = std::process::Command::new("explorer.exe");
+    if select {
+        command.arg(format!("/select,{}", path.display()));
+    } else {
+        command.arg(path);
+    }
+    if let Err(e) = command.spawn() {
+        eprintln!("could not open {}: {e}", path.display());
+    }
+}

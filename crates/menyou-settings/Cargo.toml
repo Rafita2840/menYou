@@ -9,3 +9,12 @@ repository.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+menyou-core.workspace = true
+
+# The settings app is a separate process, started only when opened (D7), so its
+# toolkit never counts toward MenYou's idle budget (D13). glow (OpenGL) keeps it
+# smaller than the default wgpu.
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }

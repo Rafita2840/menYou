@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
+# Filled in by .github/workflows/release.yml; see docs/RELEASING.md.
+PackageIdentifier: Rafita2840.MenYou
+PackageVersion: '{{VERSION}}'
+PackageLocale: en-US
+Publisher: Rafita2840
+PublisherUrl: https://github.com/Rafita2840
+PackageName: MenYou
+PackageUrl: https://github.com/Rafita2840/menYou
+License: MIT
+LicenseUrl: https://github.com/Rafita2840/menYou/blob/main/LICENSE
+ShortDescription: An open-source taskbar for Windows 11 with a Raycast-style launcher built in.
+Description: |-
+  MenYou replaces the Windows taskbar with its own bar on every monitor: start button,
+  pinned and running apps with live previews, tray and clock, all set from one config
+  file. A launcher on Ctrl+Alt+Space finds apps, settings pages, commands and script
+  commands. Native Rust, under 30 MB of memory when idle.
+Tags:
+  - taskbar
+  - launcher
+  - shell
+  - productivity
+  - raycast
+ReleaseNotesUrl: https://github.com/Rafita2840/menYou/releases/tag/v{{VERSION}}
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0
