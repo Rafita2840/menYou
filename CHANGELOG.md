@@ -20,6 +20,8 @@ All notable changes to MenYou are listed here. The format follows [Keep a Change
 - Releases on GitHub and winget (`winget install Rafita2840.MenYou`).
 - Launcher on `Ctrl+Alt+Space` and the start button: installed and Store apps, Windows settings pages, system and MenYou commands, and script commands, with fuzzy matching, the most used first, and "Ask Claude" for anything else. `launcher.hotkey`, `bar.start_button` and global `shortcuts` in the config.
 
+- `bar.minimize_animation: false` ("Minimize animation" in the settings app) turns off Windows' minimize and restore animation while MenYou runs, since Windows plays it towards the centre of the screen.
+
 ### Fixed
 
 - Ctrl+C in the terminal that started a release build now quits MenYou and restores the taskbar, and `--help` / `--quit` print their output there.

@@ -146,5 +146,8 @@ pub fn run(pid: u32) -> i32 {
         log::warn!("MenYou {pid} ended without restoring the taskbar; restoring it");
         menyou_shell::taskbar::restore();
     }
+    if menyou_shell::animation::restore_if_left_off() {
+        log::warn!("MenYou {pid} ended with the minimize animation off; turned it back on");
+    }
     0
 }

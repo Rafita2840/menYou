@@ -18,7 +18,7 @@ use menyou_shell::appbar::{self, Edge};
 use menyou_shell::apps as shell_apps;
 use menyou_shell::monitors::{self, Monitor};
 use menyou_shell::tray::{self, Press};
-use menyou_shell::{clock, launch, taskbar};
+use menyou_shell::{animation, clock, launch, taskbar};
 use windows::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM,
 };
@@ -144,6 +144,8 @@ thread_local! {
     static EXPLORER_THREAD: Cell<Option<u32>> = const { Cell::new(None) };
     /// A double click on a tray icon was sent; the button-up after it is not a click.
     static SKIP_UP: Cell<bool> = const { Cell::new(false) };
+    /// Windows' minimize animation setting before MenYou turned it off, if it did.
+    static ANIMATION_BEFORE: Cell<Option<bool>> = const { Cell::new(None) };
     /// How many `shortcuts` are registered as hotkeys.
     static SHORTCUTS: Cell<i32> = const { Cell::new(0) };
 }
@@ -175,6 +177,38 @@ fn bar_accent() -> u32 {
         (false, _) => accent,
         (true, Tone::Light) => 0xFFFFFF,
         (true, Tone::Dark) => 0x1A1A1A,
+    }
+}
+
+/// Turns Windows' minimize animation off while MenYou runs, when the config says
+/// so (`bar.minimize_animation: false`), and back to what it was when it says not.
+fn apply_animation() {
+    let want = CONFIG.with_borrow(|c| c.bar.minimize_animation);
+    if want {
+        restore_animation();
+        return;
+    }
+    if ANIMATION_BEFORE.get().is_some() {
+        return;
+    }
+    match animation::on() {
+        // Already off in Windows' own settings: nothing to change or give back.
+        Some(false) => {}
+        Some(true) if animation::turn_off() => {
+            ANIMATION_BEFORE.set(Some(true));
+            log::info!("minimize animation off while MenYou runs");
+        }
+        Some(true) => log::warn!("could not turn off the minimize animation"),
+        None => log::warn!("could not read Windows' minimize animation setting"),
+    }
+}
+
+/// Gives Windows' minimize animation back as it was before MenYou changed it.
+fn restore_animation() {
+    if let Some(before) = ANIMATION_BEFORE.take()
+        && !animation::restore(before)
+    {
+        log::warn!("could not restore the minimize animation");
     }
 }
 
@@ -304,6 +338,7 @@ pub fn run(config_path: PathBuf) -> i32 {
     register_hotkeys();
 
     taskbar::hide();
+    apply_animation();
     build_bars(instance);
     start_tray();
 
@@ -319,6 +354,7 @@ pub fn run(config_path: PathBuf) -> i32 {
     TRAY_HOOK.take();
     crate::launcher::release();
     destroy_bars();
+    restore_animation();
     if taskbar::left_hidden() {
         taskbar::restore();
     }
@@ -885,6 +921,7 @@ unsafe extern "system" fn control_proc(
         WM_ENDSESSION => {
             if wparam.0 != 0 {
                 log::info!("session ending");
+                restore_animation();
                 destroy_bars();
                 taskbar::restore();
             }
@@ -920,6 +957,9 @@ fn apply_config(new: Config) {
     }
     log::info!("config changed");
     CONFIG.set(new.clone());
+    if old.bar.minimize_animation != new.bar.minimize_animation {
+        apply_animation();
+    }
     if old.pinned != new.pinned {
         APPS.with_borrow_mut(|apps| {
             if let Some(apps) = apps.as_mut() {
@@ -937,6 +977,7 @@ fn apply_config(new: Config) {
         bar.background = Background::default();
         bar.text = look::Text::Auto;
         bar.accent = look::Accent::Windows;
+        bar.minimize_animation = true;
         bar
     };
     if shape(&old) != shape(&new) {

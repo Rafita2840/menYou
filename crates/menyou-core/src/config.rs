@@ -89,6 +89,11 @@ pub struct Bar {
     /// The colour of the start button and the active app's line: `windows` or #RRGGBB.
     #[serde(skip_serializing_if = "is_default")]
     pub accent: Accent,
+    /// Whether windows animate as they minimize and restore. Windows aims the
+    /// animation at its own hidden taskbar, so it plays towards the centre of the
+    /// screen; `false` turns it off while MenYou runs.
+    #[serde(skip_serializing_if = "is_true")]
+    pub minimize_animation: bool,
 }
 
 impl Default for Bar {
@@ -101,8 +106,13 @@ impl Default for Bar {
             background: Background::default(),
             text: Text::Auto,
             accent: Accent::Windows,
+            minimize_animation: true,
         }
     }
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
 }
 
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {

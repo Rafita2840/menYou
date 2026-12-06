@@ -5,6 +5,8 @@
 //! rest of the workspace still builds and tests.
 
 #[cfg(windows)]
+pub mod animation;
+#[cfg(windows)]
 pub mod appbar;
 #[cfg(windows)]
 pub mod apps;
