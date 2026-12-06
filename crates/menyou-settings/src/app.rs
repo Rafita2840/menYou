@@ -534,12 +534,12 @@ impl Settings {
     /// one did.
     fn transfer_buttons(&mut self, ui: &mut egui::Ui, section: Section) {
         let (what, file) = match section {
-            Section::Bar => ("the bar settings and pinned apps", "menyou-bar.yaml"),
+            Section::Bar => ("the bar settings", "menyou-bar.yaml"),
             Section::Shortcuts => (
                 "the launcher keys, shortcuts and terminal",
                 "menyou-shortcuts.yaml",
             ),
-            Section::All => ("every setting", "menyou-config.yaml"),
+            Section::All => ("every setting but the pinned apps", "menyou-config.yaml"),
         };
         let (import, export) = if section == Section::All {
             ("Import all…", "Export all…")

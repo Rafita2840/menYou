@@ -181,11 +181,11 @@ impl std::error::Error for ConfigError {}
 /// A part of the config that can be exported to a file and imported from one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
-    /// The bar's place, size, buttons and pinned apps; not its look (themes do that).
+    /// The bar's place, size and buttons; not its look (themes do that).
     Bar,
     /// The launcher's keys, the shortcuts and the quick terminal.
     Shortcuts,
-    /// Everything.
+    /// Everything but the pinned apps.
     All,
 }
 
@@ -196,7 +196,7 @@ impl Section {
     /// The top-level keys this section holds; empty for everything.
     pub fn keys(self) -> &'static [&'static str] {
         match self {
-            Self::Bar => &["bar", "pinned"],
+            Self::Bar => &["bar"],
             Self::Shortcuts => &["launcher", "shortcuts", "terminal"],
             Self::All => &[],
         }
@@ -238,7 +238,11 @@ impl Config {
     pub fn section_yaml(&self, section: Section) -> String {
         let value = serde_yaml_ng::to_value(self).unwrap_or(Value::Null);
         let value = match (section, value) {
-            (Section::All, value) => value,
+            // Pinned apps are mostly paths on this PC, which mean nothing on another.
+            (Section::All, Value::Mapping(mut all)) => {
+                all.remove("pinned");
+                Value::Mapping(all)
+            }
             (_, Value::Mapping(all)) => {
                 let mut part = Mapping::new();
                 for &key in section.keys() {
@@ -262,10 +266,14 @@ impl Config {
 
     /// This config with the section from `text` (a file from
     /// [`Self::section_yaml`], or a whole config) laid over it. Keys outside the
-    /// section are ignored; for everything, the file replaces the config.
+    /// section are ignored; for everything, the file replaces the config but for
+    /// the pinned apps, which are mostly paths on this PC.
     pub fn with_section(&self, section: Section, text: &str) -> Result<Self, ConfigError> {
         if section == Section::All {
-            return Self::from_yaml(text);
+            // This PC's pinned apps stay.
+            let mut config = Self::from_yaml(text)?;
+            config.pinned.clone_from(&self.pinned);
+            return Ok(config);
         }
         let incoming: Value =
             serde_yaml_ng::from_str(text).map_err(|e| ConfigError(e.to_string()))?;
@@ -587,7 +595,7 @@ mod tests {
         });
         let bar = mine.section_yaml(Section::Bar);
         assert!(bar.contains("height: 40"), "{bar}");
-        assert!(bar.contains("Chrome"), "{bar}");
+        assert!(!bar.contains("Chrome"), "{bar}");
         assert!(!bar.contains("accent"), "{bar}");
         assert!(!bar.contains("shortcuts"), "{bar}");
 
@@ -596,7 +604,7 @@ mod tests {
         theirs.bar.text = crate::look::Text::Dark;
         let imported = theirs.with_section(Section::Bar, &bar).unwrap();
         assert_eq!(imported.bar.height, 40);
-        assert_eq!(imported.pinned, ["Chrome"]);
+        assert!(imported.pinned.is_empty());
         assert_eq!(imported.bar.text, crate::look::Text::Dark);
         assert_eq!(imported.bar.accent, crate::look::Accent::Windows);
         assert!(imported.shortcuts.is_empty());
@@ -607,7 +615,17 @@ mod tests {
         assert_eq!(imported.bar.height, 48);
 
         let all = mine.section_yaml(Section::All);
-        assert_eq!(theirs.with_section(Section::All, &all).unwrap(), mine);
+        assert!(!all.contains("Chrome"), "{all}");
+        theirs.pinned = vec!["Edge".into()];
+        let imported = theirs.with_section(Section::All, &all).unwrap();
+        assert_eq!(imported.pinned, ["Edge"]);
+        assert_eq!(
+            Config {
+                pinned: mine.pinned.clone(),
+                ..imported
+            },
+            mine
+        );
 
         assert!(theirs.with_section(Section::Bar, &keys).is_err());
         assert!(
