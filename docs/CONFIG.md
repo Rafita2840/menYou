@@ -5,7 +5,7 @@ The config lives in `%USERPROFILE%\.config\menyou\config.yaml`. Start MenYou wit
 - **First run** creates the file with the defaults.
 - **Live reload:** changes apply as soon as you save the file, with no restart.
 - **Mistakes are safe:** a file that doesn't parse, or has an unknown key or a value out of range, is refused as a whole. MenYou keeps the last good config and writes the reason, with the line, to `%LOCALAPPDATA%\menyou\logs\menyou.log`.
-- **Settings app:** "Settings" on the bar's right-click menu, or "Open MenYou settings" in the launcher (search "config" or "settings"), opens `menyou-settings.exe`, which edits every key below. Saving rewrites only the top-level keys you changed (`bar:`, `pinned:`, ...), so comments in the others stay; comments inside a changed key are lost. Changes made in the file while it is open show in the app. When MenYou quits, a settings window it opened closes too, unless it has unsaved changes.
+- **Settings app:** "Settings" on the bar's right-click menu, or "Open MenYou settings" in the launcher (search "config" or "settings"), opens `menyou-settings.exe`, which edits every key below. Saving rewrites only the top-level keys you changed (`bar:`, `pinned:`, ...), so comments in the others stay; comments inside a changed key are lost. Changes made in the file while it is open show in the app. Import and Export on the Bar page (bar settings, not the look), on the Launcher and shortcuts page (`launcher`, `shortcuts`, `terminal`) and at the bottom (everything) write and read `.yaml` files with the same keys as this file; an import shows in the app until you save it. Pinned apps are never exported or imported: they are mostly paths on one PC. When MenYou quits, a settings window it opened closes too, unless it has unsaved changes.
 - **Completion in your editor:** MenYou writes `config.schema.json` next to the file on every start, and the file's first line points at it. VS Code with the YAML extension (and other editors using yaml-language-server) then completes and checks keys. `menyou --print-schema` prints the same schema.
 
 The Rust types are in `crates/menyou-core/src/config.rs`. A new key goes into those types, the settings app and this page in the same pull request.
@@ -47,6 +47,7 @@ pinned:
 | `text` | `auto` \| `light` \| `dark` | `auto` | The colour of the clock and the bar's highlights. `auto` picks whichever reads better on the background. |
 | `accent` | `windows` \| `'#RRGGBB'` | `windows` | The start button's and the active app's colour, here and in the launcher and window picker. `windows` follows Windows' accent colour. |
 | `minimize_animation` | `true` \| `false` | `true` | Whether windows animate as they minimize and restore. Windows aims the animation at its own hidden taskbar, so it plays towards the centre of the screen. `false` turns it off while MenYou runs (Windows' "Animate windows when minimizing and maximizing", which covers maximizing too) and gives it back on quit; the change is never saved, so signing out also brings your own setting back. |
+| `window_count` | `stack` \| `number` \| `off` | `stack` | How an app's button shows that it has more than one window: `stack` draws a second plate behind the highlighted button, as Windows does; `number` puts a badge with the count at the icon's top right. |
 
 ### `bar.background`
 
@@ -128,7 +129,7 @@ A theme sets the bar's look in one key, and is a small file you can share. Defau
 theme: light
 ```
 
-Built in: `glass` (Windows' dark glass), `solid` (your Windows accent colour), `light` (white glass with dark text) and `oled` (black). In the settings app, picking a theme clears your own `background`, `text` and `accent` so the theme shows; changing any of them there switches to Custom (no `theme`). Any other name is a file in the `themes` folder next to the config, such as `themes\sunset.yaml`:
+Built in: `glass` (Windows' dark glass), `solid` (your Windows accent colour), `light` (white glass with dark text) and `oled` (black). In the settings app, picking a theme clears your own `background`, `text` and `accent` so the theme shows; changing any of them there switches to Custom (no `theme`). Its "Saved looks" row saves the look shown as a theme file under a name of yours, deletes one, exports the look to a `.yaml` file to share, and imports such a file into the themes folder. Any other name is a file in the `themes` folder next to the config, such as `themes\sunset.yaml`:
 
 ```yaml
 # yaml-language-server: $schema=../theme.schema.json

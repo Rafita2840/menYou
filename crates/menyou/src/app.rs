@@ -606,6 +606,7 @@ fn paint(bar: &Bar) {
                     tray: &tray_keys,
                     tone: tone(),
                     shadow: CONFIG.with_borrow(|c| c.bar.background.style == Style::Transparent),
+                    window_count: CONFIG.with_borrow(|c| c.bar.window_count),
                 };
                 let placed = scene::paint(renderer, surface, width, height, &view);
                 bar.placed.replace(placed);
@@ -978,6 +979,7 @@ fn apply_config(new: Config) {
         bar.text = look::Text::Auto;
         bar.accent = look::Accent::Windows;
         bar.minimize_animation = true;
+        bar.window_count = config::WindowCount::Stack;
         bar
     };
     if shape(&old) != shape(&new) {

@@ -2,9 +2,9 @@
 //! drawn in one pass whenever something on it changes (T09–T13).
 
 use menyou_core::apps::Slot;
-use menyou_core::config::Alignment;
+use menyou_core::config::{Alignment, WindowCount};
 use menyou_core::layout::{self, Item, Placed, Sizes};
-use menyou_core::look::Tone;
+use menyou_core::look::{Rgb, Tone};
 use menyou_render::{Align, Color, Renderer, Shape, Surface};
 
 use crate::apps::icon_key;
@@ -29,6 +29,8 @@ pub struct View<'a> {
     pub tone: Tone,
     /// Draw a shadow under the text, for a bar with nothing behind it.
     pub shadow: bool,
+    /// How a button shows that its app has several windows.
+    pub window_count: WindowCount,
 }
 
 /// The colours of the things drawn on the bar.
@@ -166,12 +168,32 @@ pub fn paint(
             }
             Item::App(i) => {
                 let slot = &view.slots[i];
-                if slot.flashing {
-                    highlight(&mut shapes, p, FLASHING);
+                let plate = if slot.flashing {
+                    Some(FLASHING)
                 } else if hovered {
-                    highlight(&mut shapes, p, colors.hover);
+                    Some(colors.hover)
                 } else if slot.active {
-                    highlight(&mut shapes, p, colors.active);
+                    Some(colors.active)
+                } else {
+                    None
+                };
+                let count = slot.windows.len();
+                if let Some(color) = plate {
+                    if view.window_count == WindowCount::Stack && count > 1 {
+                        // As Windows draws it: a second plate peeking out on the right.
+                        let inset = ((p.width as f32 - m.u(40.0)) / 2.0).max(m.u(2.0));
+                        let right = p.x as f32 + p.width as f32 - inset;
+                        let side = m.u(40.0) - m.u(8.0);
+                        shapes.push(Shape::Rect {
+                            x: right - m.u(6.0),
+                            y: (h - side) / 2.0,
+                            w: m.u(6.0) + m.u(3.0),
+                            h: side,
+                            radius: m.u(4.0),
+                            color: Color::new(color.rgb, color.alpha * 0.8),
+                        });
+                    }
+                    highlight(&mut shapes, p, color);
                 }
                 let side = m.icon as f32;
                 let (x, y) = (
@@ -196,6 +218,9 @@ pub fn paint(
                         radius: m.u(4.0),
                         color: colors.placeholder,
                     });
+                }
+                if view.window_count == WindowCount::Number && count > 1 {
+                    count_badge(&mut shapes, x + side, y, count, &m, view.accent);
                 }
                 if slot.running() {
                     let (w, color) = if slot.active {
@@ -270,6 +295,51 @@ pub fn paint(
     }
     placed
 }
+
+/// The number of windows in a dot of the accent colour, over the icon's top right
+/// corner at (`right`, `top`).
+fn count_badge(
+    shapes: &mut Vec<Shape>,
+    right: f32,
+    top: f32,
+    count: usize,
+    m: &Metrics,
+    accent: u32,
+) {
+    let text = if count > 9 { "9+" } else { DIGITS[count] };
+    let h = m.u(15.0).round();
+    let w = if count > 9 { m.u(21.0).round() } else { h };
+    let (x, y) = (
+        (right - w + m.u(5.0)).round(),
+        (top - m.u(4.0)).round().max(0.0),
+    );
+    shapes.push(Shape::Rect {
+        x,
+        y,
+        w,
+        h,
+        radius: h / 2.0,
+        color: Color::new(accent, 1.0),
+    });
+    let ink = if Rgb(accent).luminance() > 0.4 {
+        0x1A1A1A
+    } else {
+        WHITE
+    };
+    shapes.push(Shape::Text {
+        x,
+        y,
+        w,
+        h,
+        text,
+        size: m.u(10.0),
+        weight: 600,
+        align: Align::Center,
+        color: Color::new(ink, 1.0),
+    });
+}
+
+const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
 /// Four rounded squares in the accent colour.
 fn start_glyph(shapes: &mut Vec<Shape>, p: &Placed, h: f32, m: &Metrics, accent: u32) {
