@@ -534,7 +534,7 @@ impl Settings {
                         paint_edit(ui, &mut b.gradient_to);
                         ui.end_row();
                         ui.label("");
-                        if ui.button("➕ Add a colour").clicked() {
+                        if ui.button("+ Add a colour").clicked() {
                             // The new colour goes before the last one, starting as it.
                             b.gradient_stops.push(b.gradient_to);
                         }
