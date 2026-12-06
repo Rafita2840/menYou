@@ -33,9 +33,6 @@ use windows::core::{BOOL, GUID, PWSTR, w};
 pub const HSHELL_WINDOWCREATED: usize = 1;
 pub const HSHELL_WINDOWDESTROYED: usize = 2;
 pub const HSHELL_WINDOWACTIVATED: usize = 4;
-/// Windows asks where a window's taskbar button is, to aim its minimize and
-/// restore animation; `lParam` points at a [`ShellHookInfo`] (T27).
-pub const HSHELL_GETMINRECT: usize = 5;
 pub const HSHELL_RUDEAPPACTIVATED: usize = 0x8004;
 pub const HSHELL_FLASH: usize = 0x8006;
 
@@ -229,13 +226,6 @@ pub fn foreground() -> isize {
     unsafe { GetForegroundWindow() }.0 as isize
 }
 
-/// `SHELLHOOKINFO`: the window and, filled in by the answer, its button.
-#[repr(C)]
-pub struct ShellHookInfo {
-    pub hwnd: HWND,
-    pub rc: windows::Win32::Foundation::RECT,
-}
-
 /// Brings a window to the front, restoring it if it is minimized. Works from a
 /// click on the bar, since the click is this process's last input.
 pub fn activate(handle: isize) {
@@ -297,16 +287,7 @@ pub struct Watch {
     notify: HWND,
     hooks: Vec<HWINEVENTHOOK>,
     shell_message: u32,
-    /// The task manager window before MenYou claimed it (Explorer's), given back on drop.
-    taskman: HWND,
 }
-
-// Undocumented, but stable since Windows 2000 and used by other shells: the
-// "task manager" window is the one Windows *sends* HSHELL_GETMINRECT to, and
-// so the one whose answer aims the minimize and restore animations. Ordinary
-// shell hook windows only get it posted, too late to answer.
-windows::core::link!("user32.dll" "system" fn GetTaskmanWindow() -> HWND);
-windows::core::link!("user32.dll" "system" fn SetTaskmanWindow(hwnd: HWND) -> windows::core::BOOL);
 
 impl Watch {
     /// Must be called on the thread that owns `notify` and pumps its messages.
@@ -342,26 +323,10 @@ impl Watch {
                 hooks.push(hook);
             }
         }
-        // SAFETY: plain calls; `notify` is our own window.
-        let taskman = unsafe { GetTaskmanWindow() };
-        let watch = Self {
+        Self {
             notify,
             hooks,
             shell_message,
-            taskman,
-        };
-        watch.claim_taskman();
-        watch
-    }
-
-    /// Makes `notify` the window Windows asks where buttons are (T28). Called
-    /// again after Explorer restarts, since it takes the role back.
-    pub fn claim_taskman(&self) {
-        // SAFETY: our own window.
-        unsafe {
-            if GetTaskmanWindow() != self.notify && !SetTaskmanWindow(self.notify).as_bool() {
-                log::warn!("could not take minimize animations from Explorer");
-            }
         }
     }
 
@@ -379,10 +344,6 @@ impl Drop for Watch {
                 let _ = UnhookWinEvent(hook);
             }
             let _ = DeregisterShellHookWindow(self.notify);
-            // Explorer's again, so its taskbar aims the animations once it is back.
-            if GetTaskmanWindow() == self.notify {
-                let _ = SetTaskmanWindow(self.taskman);
-            }
         }
         NOTIFY.set((0, 0));
     }

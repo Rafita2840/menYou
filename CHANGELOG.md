@@ -16,7 +16,6 @@ All notable changes to MenYou are listed here. The format follows [Keep a Change
 - Bar backgrounds: glass, solid, gradient or transparent (`bar.background`), with light or dark text picked to stay readable (`bar.text`) and your own accent colour (`bar.accent`).
 - Themes: `theme: glass | solid | light | oled`, or your own file in the `themes` folder, which you can share.
 - Live previews of an app's windows when the pointer rests on its button, and a window picker when you click an app with several windows.
-- Minimizing and restoring a window animate to and from its MenYou button.
 - Quick terminal: `command:terminal` (and "Quick terminal" in the launcher) brings up the terminal named by `terminal`, Windows Terminal by default.
 - Releases on GitHub and winget (`winget install Rafita2840.MenYou`).
 - Launcher on `Ctrl+Alt+Space` and the start button: installed and Store apps, Windows settings pages, system and MenYou commands, and script commands, with fuzzy matching, the most used first, and "Ask Claude" for anything else. `launcher.hotkey`, `bar.start_button` and global `shortcuts` in the config.

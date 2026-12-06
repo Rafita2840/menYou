@@ -10,11 +10,13 @@ use menyou_core::config::{
     Alignment, Config, DEFAULT_HOTKEY, Edge, HEIGHT_RANGE, Shortcut, StartButton,
 };
 use menyou_core::hotkey::Hotkey;
-use menyou_core::look::{Accent, Direction, GLASS_OPACITY, Rgb, Style, Text};
+use menyou_core::look::{Accent, Background, Direction, GLASS_OPACITY, Paint, Rgb, Style, Text};
 use menyou_core::theme::BUILT_IN;
 
 /// How often the file is checked for changes made elsewhere.
 const POLL: Duration = Duration::from_secs(1);
+/// The theme entry for your own look.
+const CUSTOM: &str = "Custom";
 const ERROR: Color32 = Color32::from_rgb(0xE8, 0x5C, 0x4A);
 
 /// `--config <file>`, else `MENYOU_CONFIG`, else MenYou's default place (D8).
@@ -436,32 +438,61 @@ impl Settings {
             .show(ui, |ui| self.pinned_section(ui));
     }
 
+    /// The look the bar shows now: the theme's, with the config's own keys over it.
+    fn shown_look(&self) -> (Background, Text, Accent) {
+        let own = |c: &Config| (c.bar.background.clone(), c.bar.text, c.bar.accent);
+        if self.edit.theme.is_empty() {
+            return own(&self.edit);
+        }
+        let Some(saved) = self.saved.as_ref() else {
+            return own(&self.edit);
+        };
+        let text = self.edit.write_over(&self.text, saved);
+        let themes = self.themes_dir();
+        Config::from_yaml_themed(&text, |name| {
+            std::fs::read_to_string(themes.join(format!("{name}.yaml"))).ok()
+        })
+        .map(|c| own(&c))
+        .unwrap_or_else(|_| own(&self.edit))
+    }
+
     fn look_page(&mut self, ui: &mut egui::Ui) {
         let themes = self.theme_names();
-        let config = &mut self.edit;
+        let shown = self.shown_look();
+        let (mut b, mut text, mut accent) = shown.clone();
         ui.heading("Look");
         ui.add_space(8.0);
+        let mut picked: Option<String> = None;
         egui::Grid::new("look")
             .num_columns(2)
             .spacing([24.0, 12.0])
             .show(ui, |ui| {
                 ui.label("Theme");
-                let shown = if config.theme.is_empty() {
-                    "None"
+                let current = if self.edit.theme.is_empty() {
+                    CUSTOM.to_owned()
                 } else {
-                    config.theme.as_str()
+                    self.edit.theme.clone()
                 };
                 egui::ComboBox::from_id_salt("theme")
-                    .selected_text(shown.to_owned())
+                    .selected_text(current.clone())
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut config.theme, String::new(), "None");
+                        if ui
+                            .selectable_label(self.edit.theme.is_empty(), CUSTOM)
+                            .clicked()
+                        {
+                            picked = Some(String::new());
+                        }
                         for name in &themes {
-                            ui.selectable_value(&mut config.theme, name.clone(), name.as_str());
+                            if ui
+                                .selectable_label(self.edit.theme == *name, name.as_str())
+                                .clicked()
+                            {
+                                picked = Some(name.clone());
+                            }
                         }
                     });
                 ui.end_row();
 
-                let b = &mut config.bar.background;
                 ui.label("Background");
                 egui::ComboBox::from_id_salt("style")
                     .selected_text(style_name(b.style))
@@ -482,11 +513,31 @@ impl Settings {
                     } else {
                         "Colour"
                     });
-                    color_edit(ui, &mut b.color);
+                    paint_edit(ui, &mut b.color);
                     ui.end_row();
                     if b.style == Style::Gradient {
+                        let mut remove = None;
+                        for (i, stop) in b.gradient_stops.iter_mut().enumerate() {
+                            ui.label("Then");
+                            ui.horizontal(|ui| {
+                                paint_edit(ui, stop);
+                                if ui.small_button("Remove").clicked() {
+                                    remove = Some(i);
+                                }
+                            });
+                            ui.end_row();
+                        }
+                        if let Some(i) = remove {
+                            b.gradient_stops.remove(i);
+                        }
                         ui.label("To");
-                        color_edit(ui, &mut b.gradient_to);
+                        paint_edit(ui, &mut b.gradient_to);
+                        ui.end_row();
+                        ui.label("");
+                        if ui.button("➕ Add a colour").clicked() {
+                            // The new colour goes before the last one, starting as it.
+                            b.gradient_stops.push(b.gradient_to);
+                        }
                         ui.end_row();
                         ui.label("Direction");
                         ui.horizontal(|ui| {
@@ -523,32 +574,36 @@ impl Settings {
                 }
                 ui.label("Text");
                 ui.horizontal(|ui| {
-                    ui.radio_value(&mut config.bar.text, Text::Auto, "Automatic");
-                    ui.radio_value(&mut config.bar.text, Text::Light, "Light");
-                    ui.radio_value(&mut config.bar.text, Text::Dark, "Dark");
+                    ui.radio_value(&mut text, Text::Auto, "Automatic");
+                    ui.radio_value(&mut text, Text::Light, "Light");
+                    ui.radio_value(&mut text, Text::Dark, "Dark");
                 });
                 ui.end_row();
                 ui.label("Accent");
-                ui.horizontal(|ui| {
-                    let mut follow = config.bar.accent == Accent::Windows;
-                    if ui.checkbox(&mut follow, "Windows' accent colour").changed() {
-                        config.bar.accent = if follow {
-                            Accent::Windows
-                        } else {
-                            Accent::Color(Rgb(0x0078D4))
-                        };
-                    }
-                    if let Accent::Color(rgb) = &mut config.bar.accent {
-                        color_edit(ui, rgb);
-                    }
-                });
+                paint_edit(ui, &mut accent);
                 ui.end_row();
             });
+        if let Some(name) = picked {
+            // A theme sets the whole look, so the config's own look keys go.
+            if !name.is_empty() {
+                self.edit.bar.background = Background::default();
+                self.edit.bar.text = Text::Auto;
+                self.edit.bar.accent = Accent::Windows;
+            }
+            self.edit.theme = name;
+        } else if (b.clone(), text, accent) != shown {
+            // Changing anything makes the look your own, starting from what showed.
+            self.edit.theme.clear();
+            self.edit.bar.background = b;
+            self.edit.bar.text = text;
+            self.edit.bar.accent = accent;
+        }
         ui.add_space(8.0);
         ui.weak(
-            "A theme sets the background, text and accent. Picking one resets those three, \
-             so the theme shows; what you change afterwards wins over it. Your own themes \
-             go in the themes folder next to the config.",
+            "A theme sets the background, text and accent: glass is Windows' dark glass, \
+             solid is your Windows accent colour, light is white glass and oled is black. \
+             Changing anything here switches to Custom, starting from what the theme showed. \
+             Your own themes go in the themes folder next to the config.",
         );
     }
 
@@ -728,6 +783,23 @@ fn style_name(style: Style) -> &'static str {
         Style::Gradient => "Gradient",
         Style::Transparent => "Transparent",
     }
+}
+
+/// A colour that can follow Windows' accent: a checkbox, and a picker when it doesn't.
+fn paint_edit(ui: &mut egui::Ui, paint: &mut Paint) {
+    ui.horizontal(|ui| {
+        let mut follow = *paint == Paint::Windows;
+        if ui.checkbox(&mut follow, "Windows' accent").changed() {
+            *paint = if follow {
+                Paint::Windows
+            } else {
+                Paint::Color(Rgb(0x0078D4))
+            };
+        }
+        if let Paint::Color(rgb) = paint {
+            color_edit(ui, rgb);
+        }
+    });
 }
 
 fn color_edit(ui: &mut egui::Ui, rgb: &mut Rgb) {

@@ -61,17 +61,26 @@ impl Rgb {
     }
 }
 
-/// The accent colour: Windows' own, or one of yours.
+/// A colour that can follow Windows' accent: `windows`, or `#RRGGBB`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub enum Accent {
+pub enum Paint {
     /// Windows' accent colour (Personalization > Colors).
     #[default]
     Windows,
     Color(Rgb),
 }
 
-impl TryFrom<String> for Accent {
+/// The accent colour (`bar.accent`).
+pub type Accent = Paint;
+
+impl From<Rgb> for Paint {
+    fn from(rgb: Rgb) -> Self {
+        Self::Color(rgb)
+    }
+}
+
+impl TryFrom<String> for Paint {
     type Error = String;
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
@@ -84,18 +93,18 @@ impl TryFrom<String> for Accent {
     }
 }
 
-impl From<Accent> for String {
-    fn from(accent: Accent) -> Self {
-        match accent {
-            Accent::Windows => "windows".to_owned(),
-            Accent::Color(rgb) => rgb.into(),
+impl From<Paint> for String {
+    fn from(paint: Paint) -> Self {
+        match paint {
+            Paint::Windows => "windows".to_owned(),
+            Paint::Color(rgb) => rgb.into(),
         }
     }
 }
 
-impl JsonSchema for Accent {
+impl JsonSchema for Paint {
     fn schema_name() -> std::borrow::Cow<'static, str> {
-        "Accent".into()
+        "Paint".into()
     }
 
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
@@ -107,13 +116,18 @@ impl JsonSchema for Accent {
     }
 }
 
-impl Accent {
+impl Paint {
     /// The colour as `0xRRGGBB`, given Windows' accent.
     pub fn rgb(self, windows: u32) -> u32 {
         match self {
             Self::Windows => windows,
             Self::Color(rgb) => rgb.0,
         }
+    }
+
+    /// This colour with `windows` (Windows' accent, `0xRRGGBB`) put in.
+    pub fn resolve(self, windows: u32) -> Rgb {
+        Rgb(self.rgb(windows))
     }
 }
 
@@ -161,16 +175,17 @@ pub struct Background {
     /// glass, solid, gradient or transparent.
     pub style: Style,
     /// The tint over the glass, the solid colour, or the gradient's first colour.
-    pub color: Rgb,
+    /// `windows` follows Windows' accent colour.
+    pub color: Paint,
     /// How much of the colours shows, 0 to 1. Default 0.72 for glass, 1 otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 1.0))]
     pub opacity: Option<f32>,
     /// The gradient's last colour.
-    pub gradient_to: Rgb,
+    pub gradient_to: Paint,
     /// More gradient colours, between `color` and `gradient_to`, evenly spaced.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub gradient_stops: Vec<Rgb>,
+    pub gradient_stops: Vec<Paint>,
     /// Which way the gradient runs.
     pub direction: Direction,
 }
@@ -184,9 +199,9 @@ impl Default for Background {
     fn default() -> Self {
         Self {
             style: Style::Glass,
-            color: DEFAULT_COLOR,
+            color: Paint::Color(DEFAULT_COLOR),
             opacity: None,
-            gradient_to: Rgb(0x2B2B40),
+            gradient_to: Paint::Color(Rgb(0x2B2B40)),
             gradient_stops: Vec::new(),
             direction: Direction::Horizontal,
         }
@@ -205,7 +220,7 @@ impl Background {
     }
 
     /// Every gradient colour in order: `color`, the stops, then `gradient_to`.
-    pub fn gradient(&self) -> Vec<Rgb> {
+    pub fn gradient(&self) -> Vec<Paint> {
         let mut colors = Vec::with_capacity(self.gradient_stops.len() + 2);
         colors.push(self.color);
         colors.extend(&self.gradient_stops);
@@ -214,19 +229,20 @@ impl Background {
     }
 
     /// Whether light text reads better than dark on this background. `glass_on` is
-    /// whether Windows' transparency effects are on.
-    pub fn wants_light_text(&self, glass_on: bool) -> bool {
+    /// whether Windows' transparency effects are on; `windows` is Windows' accent.
+    pub fn wants_light_text(&self, glass_on: bool, windows: u32) -> bool {
+        let lum = |paint: Paint| paint.resolve(windows).luminance();
         let lum = match self.style {
             // The wallpaper could be anything; light text with a shadow is safest.
             Style::Transparent => return true,
             // Without transparency effects the tint is drawn opaque.
-            Style::Glass if !glass_on => self.color.luminance(),
+            Style::Glass if !glass_on => lum(self.color),
             // Mostly glass shows through, and Windows' glass is dark in dark mode.
             Style::Glass | Style::Solid if self.opacity() < 0.5 => return true,
-            Style::Glass | Style::Solid => self.color.luminance(),
+            Style::Glass | Style::Solid => lum(self.color),
             Style::Gradient => {
                 let colors = self.gradient();
-                colors.iter().map(|c| c.luminance()).sum::<f32>() / colors.len() as f32
+                colors.iter().map(|c| lum(*c)).sum::<f32>() / colors.len() as f32
             }
         };
         // Where black and white text have the same contrast ratio.
@@ -241,12 +257,13 @@ pub enum Tone {
     Dark,
 }
 
-/// The text tone for a background and a `bar.text` setting.
-pub fn tone(text: Text, background: &Background, glass_on: bool) -> Tone {
+/// The text tone for a background and a `bar.text` setting. `windows` is Windows'
+/// accent colour.
+pub fn tone(text: Text, background: &Background, glass_on: bool, windows: u32) -> Tone {
     match text {
         Text::Light => Tone::Light,
         Text::Dark => Tone::Dark,
-        Text::Auto if background.wants_light_text(glass_on) => Tone::Light,
+        Text::Auto if background.wants_light_text(glass_on, windows) => Tone::Light,
         Text::Auto => Tone::Dark,
     }
 }
@@ -296,49 +313,67 @@ mod tests {
     #[test]
     fn text_tone_follows_the_background() {
         let dark = Background::default();
-        assert_eq!(tone(Text::Auto, &dark, true), Tone::Light);
+        assert_eq!(tone(Text::Auto, &dark, true, 0x0078D4), Tone::Light);
         let white = Background {
             style: Style::Solid,
-            color: Rgb(0xF3F3F3),
+            color: Rgb(0xF3F3F3).into(),
             ..Background::default()
         };
-        assert_eq!(tone(Text::Auto, &white, true), Tone::Dark);
-        assert_eq!(tone(Text::Light, &white, true), Tone::Light);
+        assert_eq!(tone(Text::Auto, &white, true, 0x0078D4), Tone::Dark);
+        assert_eq!(tone(Text::Light, &white, true, 0x0078D4), Tone::Light);
         // Light glass tint: dark text, whether or not the glass shows.
         let light_glass = Background {
-            color: Rgb(0xF3F3F3),
+            color: Rgb(0xF3F3F3).into(),
             opacity: Some(0.8),
             ..Background::default()
         };
-        assert_eq!(tone(Text::Auto, &light_glass, true), Tone::Dark);
-        assert_eq!(tone(Text::Auto, &light_glass, false), Tone::Dark);
+        assert_eq!(tone(Text::Auto, &light_glass, true, 0x0078D4), Tone::Dark);
+        assert_eq!(tone(Text::Auto, &light_glass, false, 0x0078D4), Tone::Dark);
         // A faint tint lets the dark glass through.
         let faint = Background {
             opacity: Some(0.2),
             ..light_glass.clone()
         };
-        assert_eq!(tone(Text::Auto, &faint, true), Tone::Light);
+        assert_eq!(tone(Text::Auto, &faint, true, 0x0078D4), Tone::Light);
         let clear = Background {
             style: Style::Transparent,
-            color: Rgb(0xFFFFFF),
+            color: Rgb(0xFFFFFF).into(),
             ..Background::default()
         };
-        assert_eq!(tone(Text::Auto, &clear, true), Tone::Light);
+        assert_eq!(tone(Text::Auto, &clear, true, 0x0078D4), Tone::Light);
         let gradient = Background {
             style: Style::Gradient,
-            color: Rgb(0xFFFFFF),
-            gradient_to: Rgb(0xDDDDDD),
+            color: Rgb(0xFFFFFF).into(),
+            gradient_to: Rgb(0xDDDDDD).into(),
             ..Background::default()
         };
-        assert_eq!(tone(Text::Auto, &gradient, true), Tone::Dark);
+        assert_eq!(tone(Text::Auto, &gradient, true, 0x0078D4), Tone::Dark);
         let darker = Background {
-            color: Rgb(0),
-            gradient_stops: vec![Rgb(0), Rgb(0), Rgb(0)],
-            gradient_to: Rgb(0x808080),
+            color: Rgb(0).into(),
+            gradient_stops: vec![Rgb(0).into(); 3],
+            gradient_to: Rgb(0x808080).into(),
             ..gradient.clone()
         };
-        assert_eq!(tone(Text::Auto, &darker, true), Tone::Light);
+        assert_eq!(tone(Text::Auto, &darker, true, 0x0078D4), Tone::Light);
         assert_eq!(darker.gradient().len(), 5);
-        assert_eq!(gradient.gradient(), [Rgb(0xFFFFFF), Rgb(0xDDDDDD)]);
+        assert_eq!(
+            gradient.gradient(),
+            [Rgb(0xFFFFFF).into(), Rgb(0xDDDDDD).into()]
+        );
+        // A background in Windows' accent takes its tone from that accent.
+        let accent = Background {
+            style: Style::Solid,
+            color: Paint::Windows,
+            ..Background::default()
+        };
+        assert_eq!(tone(Text::Auto, &accent, true, 0x003E92), Tone::Light);
+        assert_eq!(tone(Text::Auto, &accent, true, 0xFFD700), Tone::Dark);
+    }
+
+    #[test]
+    fn background_colours_can_follow_windows() {
+        let b: Background = serde_yaml_ng::from_str("style: solid\ncolor: windows\n").unwrap();
+        assert_eq!(b.color, Paint::Windows);
+        assert_eq!(b.color.resolve(0x112233), Rgb(0x112233));
     }
 }

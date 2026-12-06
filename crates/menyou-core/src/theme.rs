@@ -21,7 +21,8 @@ pub struct Theme {
     pub accent: Option<Accent>,
 }
 
-/// The themes MenYou ships, by name.
+/// The themes MenYou ships, by name: `glass` is Windows' dark glass, `solid` is
+/// Windows' accent colour, `light` is a white glass and `oled` is pure black.
 pub const BUILT_IN: &[(&str, &str)] = &[
     (
         "glass",
@@ -29,7 +30,7 @@ pub const BUILT_IN: &[(&str, &str)] = &[
     ),
     (
         "solid",
-        "background:\n  style: solid\n  color: '#202020'\ntext: auto\naccent: windows\n",
+        "background:\n  style: solid\n  color: windows\ntext: auto\naccent: windows\n",
     ),
     (
         "light",
@@ -141,7 +142,7 @@ mod tests {
         .unwrap();
         let b = &config.bar.background;
         // From the config.
-        assert_eq!(b.color, Rgb(0xFFFFFF));
+        assert_eq!(b.color, Rgb(0xFFFFFF).into());
         assert_eq!(config.bar.height, 40);
         // From the theme.
         assert_eq!(b.style, Style::Glass);

@@ -327,12 +327,18 @@ mod tests {
         .unwrap();
         let b = &config.bar.background;
         assert_eq!(b.style, Style::Gradient);
-        assert_eq!((b.color, b.gradient_to), (Rgb(0xFFFFFF), Rgb(0x0078D4)));
+        assert_eq!(
+            (b.color, b.gradient_to),
+            (Rgb(0xFFFFFF).into(), Rgb(0x0078D4).into())
+        );
         assert_eq!(b.direction, Direction::Vertical);
         assert_eq!(b.opacity(), 0.5);
         assert_eq!(config.bar.text, Text::Dark);
         let partial = Config::from_yaml("bar:\n  background:\n    style: solid\n").unwrap();
-        assert_eq!(partial.bar.background.color, crate::look::DEFAULT_COLOR);
+        assert_eq!(
+            partial.bar.background.color,
+            crate::look::DEFAULT_COLOR.into()
+        );
     }
 
     #[test]

@@ -52,10 +52,10 @@ pinned:
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `style` | `glass` \| `solid` \| `gradient` \| `transparent` | `glass` | `glass` blurs what is behind the bar under `color`; with Windows' transparency effects off it shows `color` alone. `solid` is `color`. `gradient` runs from `color` to `gradient_to`. `transparent` draws nothing, so the wallpaper shows, and the clock gets a shadow to stay readable. |
-| `color` | `'#RRGGBB'` | `'#1C1C1C'` | The tint over the glass, the solid colour, or where the gradient starts. Quote it: YAML reads `#` as a comment. |
+| `color` | `'#RRGGBB'` \| `windows` | `'#1C1C1C'` | The tint over the glass, the solid colour, or where the gradient starts. `windows` follows Windows' accent colour. Quote a `#` colour: YAML reads `#` as a comment. |
 | `opacity` | number, 0 to 1 | `0.72` for glass, `1` otherwise | How much of the colours shows. |
-| `gradient_to` | `'#RRGGBB'` | `'#2B2B40'` | Where the gradient ends. |
-| `gradient_stops` | list of `'#RRGGBB'` | empty | More colours between `color` and `gradient_to`, evenly spaced, such as `['#FF7E5F', '#FEB47B']`. |
+| `gradient_to` | `'#RRGGBB'` \| `windows` | `'#2B2B40'` | Where the gradient ends. |
+| `gradient_stops` | list of `'#RRGGBB'` \| `windows` | empty | More colours between `color` and `gradient_to`, evenly spaced, such as `['#FF7E5F', '#FEB47B']`. |
 | `direction` | `horizontal` \| `vertical` | `horizontal` | Which way the gradient runs: left to right, or top to bottom. |
 
 Changes to `background`, `text` and `accent` apply in place, without rebuilding the bars.
@@ -127,7 +127,7 @@ A theme sets the bar's look in one key, and is a small file you can share. Defau
 theme: light
 ```
 
-Built in: `glass` (MenYou's own look), `solid` (dark grey), `light` (light glass with dark text) and `oled` (black). Any other name is a file in the `themes` folder next to the config, such as `themes\sunset.yaml`:
+Built in: `glass` (Windows' dark glass), `solid` (your Windows accent colour), `light` (white glass with dark text) and `oled` (black). In the settings app, picking a theme clears your own `background`, `text` and `accent` so the theme shows; changing any of them there switches to Custom (no `theme`). Any other name is a file in the `themes` folder next to the config, such as `themes\sunset.yaml`:
 
 ```yaml
 # yaml-language-server: $schema=../theme.schema.json
