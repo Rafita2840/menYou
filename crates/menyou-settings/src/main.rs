@@ -6,11 +6,14 @@
 
 #[cfg(windows)]
 mod app;
+#[cfg(windows)]
+mod owner;
 
 #[cfg(windows)]
 fn main() {
     let path = app::config_path(std::env::args_os().skip(1));
-    if let Err(e) = app::run(path) {
+    let owner = owner::pid(std::env::args_os().skip(1)).and_then(owner::Owner::open);
+    if let Err(e) = app::run(path, owner) {
         eprintln!("menyou-settings: {e}");
         std::process::exit(1);
     }

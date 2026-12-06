@@ -144,7 +144,12 @@ pub fn open_settings(config: &Path) -> Result<(), String> {
     if !settings.is_file() {
         return Err(format!("{} is missing", settings.display()));
     }
-    let args = format!("--config {}", quote(&config.to_string_lossy()));
+    // With MenYou's id, so the app closes when MenYou quits.
+    let args = format!(
+        "--config {} --menyou {}",
+        quote(&config.to_string_lossy()),
+        std::process::id()
+    );
     open(
         &settings.to_string_lossy(),
         Some(&args),

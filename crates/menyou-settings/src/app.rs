@@ -13,6 +13,8 @@ use menyou_core::hotkey::Hotkey;
 use menyou_core::look::{Accent, Background, Direction, GLASS_OPACITY, Paint, Rgb, Style, Text};
 use menyou_core::theme::BUILT_IN;
 
+use crate::owner::Owner;
+
 /// How often the file is checked for changes made elsewhere.
 const POLL: Duration = Duration::from_secs(1);
 /// The theme entry for your own look.
@@ -38,7 +40,7 @@ pub fn config_path(mut args: impl Iterator<Item = std::ffi::OsString>) -> PathBu
         })
 }
 
-pub fn run(path: PathBuf) -> eframe::Result {
+pub fn run(path: PathBuf, owner: Option<Owner>) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("MenYou settings")
@@ -49,7 +51,7 @@ pub fn run(path: PathBuf) -> eframe::Result {
     eframe::run_native(
         "MenYou settings",
         options,
-        Box::new(|_| Ok(Box::new(Settings::open(path)))),
+        Box::new(|_| Ok(Box::new(Settings::open(path, owner)))),
     )
 }
 
@@ -85,6 +87,10 @@ struct Settings {
     new_pin: String,
     /// The keys box waiting for a key press, if any.
     recording: Option<Target>,
+    /// The MenYou that opened the app; when it quits, the app closes too.
+    owner: Option<Owner>,
+    /// MenYou quit while there were unsaved edits, so the app stayed open.
+    owner_gone: bool,
 }
 
 /// A keys box.
@@ -157,7 +163,7 @@ fn keys_of(key: egui::Key, m: egui::Modifiers) -> Option<String> {
 }
 
 impl Settings {
-    fn open(path: PathBuf) -> Self {
+    fn open(path: PathBuf, owner: Option<Owner>) -> Self {
         let mut s = Self {
             path,
             text: String::new(),
@@ -169,6 +175,8 @@ impl Settings {
             page: Page::Bar,
             new_pin: String::new(),
             recording: None,
+            owner,
+            owner_gone: false,
         };
         s.reload();
         s
@@ -276,6 +284,14 @@ impl Settings {
 impl eframe::App for Settings {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll();
+        if self.owner.as_ref().is_some_and(Owner::gone) {
+            self.owner = None;
+            self.owner_gone = true;
+        }
+        if self.owner_gone && !self.dirty() {
+            // MenYou quit; nothing is left to save, so close with it.
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         ui.ctx().request_repaint_after(POLL);
         self.record(ui.ctx());
         egui::Panel::left("pages")
@@ -358,6 +374,12 @@ impl Settings {
         }
         if let Some(Err(e)) = &candidate {
             ui.colored_label(ERROR, e);
+        }
+        if self.owner_gone {
+            ui.colored_label(
+                ERROR,
+                "MenYou has quit. Save or undo your changes and this window closes too.",
+            );
         }
         if self.changed_outside {
             ui.colored_label(
