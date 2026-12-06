@@ -31,17 +31,20 @@ If MenYou exits or crashes, the Windows taskbar always comes back. If it ever do
 
 ## Resource use
 
-Measured with [`tools/perf.ps1`](tools/perf.ps1) on a release build, idle, 8 logical processors (Phase 2, 2026-12-04: bars with start button, apps, tray and clock; launcher icons preloaded):
+Measured with [`tools/perf.ps1`](tools/perf.ps1) on a release build, idle, 12 logical processors (Phase 3, 2026-12-06: bars with a gradient background, start button, apps, tray and clock; launcher icons preloaded; previews, window picker and settings app built in):
 
 | Process | Private memory | CPU |
 |---|---|---|
-| `menyou` (bars and launcher) | 21.4 MB | 0.006% |
-| watchdog | 1.1 MB | 0.000% |
-| **Total** | **22.5 MB** | **0.006%** |
+| `menyou` (bars, launcher, previews and picker) | 20.6 MB | 0.040% |
+| watchdog | 0.7 MB | 0.000% |
+| **Total** | **21.3 MB** | **0.040%** |
+
+Phase 2 (2026-12-04, 8 logical processors) measured 22.5 MB and 0.006% in total. The settings app is its own process, started only when opened, so it is not counted.
 
 The launcher's index of apps, settings and commands stays in memory so results show at once, and so do its icons: once the index is built, every entry's icon loads in the background, so searching never waits for them. That costs about 8 MB over the 14.4 MB measured before icons were preloaded. Its window and results are dropped when it closes. Phase 0's empty glass bars used 2.6 MB in total; most of the difference is Direct2D and the software Direct3D device that draw icons and text.
 
 The budget is under 30 MB and 0.1% CPU (D6).
+
 ## Requirements
 
 - Windows 11 23H2 or later (x64). Windows 10 is not supported.
