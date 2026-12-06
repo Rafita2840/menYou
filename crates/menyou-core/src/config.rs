@@ -6,6 +6,7 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_yaml_ng::{Mapping, Value};
 
 use crate::hotkey::Hotkey;
 use crate::look::{Accent, Background, Text};
@@ -177,6 +178,31 @@ impl std::fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
+/// A part of the config that can be exported to a file and imported from one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    /// The bar's place, size, buttons and pinned apps; not its look (themes do that).
+    Bar,
+    /// The launcher's keys, the shortcuts and the quick terminal.
+    Shortcuts,
+    /// Everything.
+    All,
+}
+
+/// The `bar` keys that are the look, left to themes.
+const LOOK_KEYS: [&str; 3] = ["background", "text", "accent"];
+
+impl Section {
+    /// The top-level keys this section holds; empty for everything.
+    pub fn keys(self) -> &'static [&'static str] {
+        match self {
+            Self::Bar => &["bar", "pinned"],
+            Self::Shortcuts => &["launcher", "shortcuts", "terminal"],
+            Self::All => &[],
+        }
+    }
+}
+
 impl Config {
     /// Parses a config file's text. An empty file gives the defaults.
     pub fn from_yaml(text: &str) -> Result<Self, ConfigError> {
@@ -206,6 +232,79 @@ impl Config {
             .map_err(|e| ConfigError(format!("theme `{name}`: {e}")))?;
         config.check()?;
         Ok(config)
+    }
+
+    /// The section as a file of its own: the same keys the config file uses.
+    pub fn section_yaml(&self, section: Section) -> String {
+        let value = serde_yaml_ng::to_value(self).unwrap_or(Value::Null);
+        let value = match (section, value) {
+            (Section::All, value) => value,
+            (_, Value::Mapping(all)) => {
+                let mut part = Mapping::new();
+                for &key in section.keys() {
+                    if let Some(mut value) = all.get(key).cloned() {
+                        if key == "bar"
+                            && let Value::Mapping(bar) = &mut value
+                        {
+                            for look in LOOK_KEYS {
+                                bar.remove(look);
+                            }
+                        }
+                        part.insert(Value::from(key), value);
+                    }
+                }
+                Value::Mapping(part)
+            }
+            (_, other) => other,
+        };
+        serde_yaml_ng::to_string(&value).unwrap_or_default()
+    }
+
+    /// This config with the section from `text` (a file from
+    /// [`Self::section_yaml`], or a whole config) laid over it. Keys outside the
+    /// section are ignored; for everything, the file replaces the config.
+    pub fn with_section(&self, section: Section, text: &str) -> Result<Self, ConfigError> {
+        if section == Section::All {
+            return Self::from_yaml(text);
+        }
+        let incoming: Value =
+            serde_yaml_ng::from_str(text).map_err(|e| ConfigError(e.to_string()))?;
+        let Value::Mapping(incoming) = incoming else {
+            return Err(ConfigError("the file is not a list of keys".into()));
+        };
+        let Value::Mapping(mut current) =
+            serde_yaml_ng::to_value(self).map_err(|e| ConfigError(e.to_string()))?
+        else {
+            return Err(ConfigError("the config is not a list of keys".into()));
+        };
+        let mut found = false;
+        for &key in section.keys() {
+            let Some(value) = incoming.get(key) else {
+                continue;
+            };
+            found = true;
+            match (key, value, current.get_mut(key)) {
+                // The bar's keys one by one, keeping the look.
+                ("bar", Value::Mapping(new), Some(Value::Mapping(bar))) => {
+                    for (k, v) in new {
+                        if !LOOK_KEYS.iter().any(|look| k.as_str() == Some(look)) {
+                            bar.insert(k.clone(), v.clone());
+                        }
+                    }
+                }
+                _ => {
+                    current.insert(Value::from(key), value.clone());
+                }
+            }
+        }
+        if !found {
+            return Err(ConfigError(format!(
+                "the file has none of {}",
+                section.keys().join(", ")
+            )));
+        }
+        let text = serde_yaml_ng::to_string(&current).map_err(|e| ConfigError(e.to_string()))?;
+        Self::from_yaml(&text)
     }
 
     fn check(&self) -> Result<(), ConfigError> {
@@ -474,5 +573,47 @@ mod tests {
         ] {
             assert!(schema.contains(key), "{key} missing from schema");
         }
+    }
+
+    #[test]
+    fn sections_export_and_import_alone() {
+        let mut mine = Config::default();
+        mine.bar.height = 40;
+        mine.bar.accent = crate::look::Accent::Color(crate::look::Rgb(0xFF0000));
+        mine.pinned = vec!["Chrome".into()];
+        mine.shortcuts.push(Shortcut {
+            keys: "ctrl+alt+t".into(),
+            run: "command:terminal".into(),
+        });
+        let bar = mine.section_yaml(Section::Bar);
+        assert!(bar.contains("height: 40"), "{bar}");
+        assert!(bar.contains("Chrome"), "{bar}");
+        assert!(!bar.contains("accent"), "{bar}");
+        assert!(!bar.contains("shortcuts"), "{bar}");
+
+        // Into someone else's config: their look and shortcuts stay.
+        let mut theirs = Config::default();
+        theirs.bar.text = crate::look::Text::Dark;
+        let imported = theirs.with_section(Section::Bar, &bar).unwrap();
+        assert_eq!(imported.bar.height, 40);
+        assert_eq!(imported.pinned, ["Chrome"]);
+        assert_eq!(imported.bar.text, crate::look::Text::Dark);
+        assert_eq!(imported.bar.accent, crate::look::Accent::Windows);
+        assert!(imported.shortcuts.is_empty());
+
+        let keys = mine.section_yaml(Section::Shortcuts);
+        let imported = theirs.with_section(Section::Shortcuts, &keys).unwrap();
+        assert_eq!(imported.shortcuts, mine.shortcuts);
+        assert_eq!(imported.bar.height, 48);
+
+        let all = mine.section_yaml(Section::All);
+        assert_eq!(theirs.with_section(Section::All, &all).unwrap(), mine);
+
+        assert!(theirs.with_section(Section::Bar, &keys).is_err());
+        assert!(
+            theirs
+                .with_section(Section::Bar, "bar:\n  height: 2\n")
+                .is_err()
+        );
     }
 }

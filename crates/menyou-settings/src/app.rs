@@ -7,7 +7,8 @@ use std::time::{Duration, SystemTime};
 
 use eframe::egui::{self, Color32, RichText};
 use menyou_core::config::{
-    Alignment, Config, DEFAULT_HOTKEY, Edge, HEIGHT_RANGE, Shortcut, StartButton, WindowCount,
+    Alignment, Config, DEFAULT_HOTKEY, Edge, HEIGHT_RANGE, Section, Shortcut, StartButton,
+    WindowCount,
 };
 use menyou_core::hotkey::Hotkey;
 use menyou_core::look::{Accent, Background, Direction, GLASS_OPACITY, Paint, Rgb, Style, Text};
@@ -101,6 +102,8 @@ struct Settings {
     look_name: String,
     /// What the last look action did, or why it failed.
     look_note: Option<(bool, String)>,
+    /// What the last import or export did, or why it failed, and where.
+    transfer_note: Option<(Section, bool, String)>,
 }
 
 /// Something done with saved looks, applied after the page is drawn.
@@ -197,6 +200,7 @@ impl Settings {
             owner_gone: false,
             look_name: String::new(),
             look_note: None,
+            transfer_note: None,
         };
         s.reload();
         s
@@ -424,6 +428,9 @@ impl Settings {
             {
                 self.reload();
             }
+            ui.separator();
+            self.transfer_buttons(ui, Section::All);
+            ui.separator();
             if self.dirty() {
                 ui.weak("Unsaved changes");
             } else if self.saved.is_some() {
@@ -501,6 +508,8 @@ impl Settings {
         egui::CollapsingHeader::new("Pinned apps")
             .default_open(false)
             .show(ui, |ui| self.pinned_section(ui));
+        ui.add_space(12.0);
+        self.transfer_buttons(ui, Section::Bar);
     }
 
     /// The look the bar shows now: the theme's, with the config's own keys over it.
@@ -519,6 +528,86 @@ impl Settings {
         })
         .map(|c| own(&c))
         .unwrap_or_else(|_| own(&self.edit))
+    }
+
+    /// Import and Export buttons for a section of the config, and what the last
+    /// one did.
+    fn transfer_buttons(&mut self, ui: &mut egui::Ui, section: Section) {
+        let (what, file) = match section {
+            Section::Bar => ("the bar settings and pinned apps", "menyou-bar.yaml"),
+            Section::Shortcuts => (
+                "the launcher keys, shortcuts and terminal",
+                "menyou-shortcuts.yaml",
+            ),
+            Section::All => ("every setting", "menyou-config.yaml"),
+        };
+        let (import, export) = if section == Section::All {
+            ("Import all…", "Export all…")
+        } else {
+            ("Import…", "Export…")
+        };
+        ui.horizontal(|ui| {
+            let can = self.saved.is_some();
+            if ui
+                .add_enabled(can, egui::Button::new(import))
+                .on_hover_text(format!("Replaces {what} with a file's"))
+                .clicked()
+            {
+                let note = self.import_section(section);
+                self.transfer_note = note.map(|(ok, text)| (section, ok, text));
+            }
+            if ui
+                .button(export)
+                .on_hover_text(format!("Saves {what} to a file you can share or keep"))
+                .clicked()
+            {
+                let note = self.export_section(section, file);
+                self.transfer_note = note.map(|(ok, text)| (section, ok, text));
+            }
+            if let Some((at, ok, note)) = &self.transfer_note
+                && *at == section
+            {
+                if *ok {
+                    ui.weak(note);
+                } else {
+                    ui.colored_label(ERROR, note);
+                }
+            }
+        });
+    }
+
+    fn export_section(&self, section: Section, file: &str) -> Option<(bool, String)> {
+        let path = rfd::FileDialog::new()
+            .set_title("Export")
+            .set_file_name(file)
+            .add_filter("MenYou settings", &["yaml"])
+            .save_file()?;
+        let text = format!(
+            "# MenYou settings, exported from the settings app. Import them there.\n{}",
+            self.edit.section_yaml(section)
+        );
+        Some(match std::fs::write(&path, text) {
+            Ok(()) => (true, format!("Exported to {}.", path.display())),
+            Err(e) => (false, format!("Could not export: {e}")),
+        })
+    }
+
+    fn import_section(&mut self, section: Section) -> Option<(bool, String)> {
+        let path = rfd::FileDialog::new()
+            .set_title("Import")
+            .add_filter("MenYou settings", &["yaml", "yml"])
+            .pick_file()?;
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) => return Some((false, format!("Could not read it: {e}"))),
+        };
+        Some(match self.edit.with_section(section, &text) {
+            Ok(config) => {
+                self.edit = config;
+                (true, "Imported. Save below to apply it.".into())
+            }
+            Err(e) => (false, format!("Could not import it: {e}")),
+        })
     }
 
     /// Does a saved-look action on the look shown; returns the theme to pick after.
@@ -1045,6 +1134,8 @@ impl Settings {
              Keys MenYou already uses (such as the launcher's) don't reach this window. \
              In the launcher, Ctrl+Shift+C copies what a result opens.",
         );
+        ui.add_space(12.0);
+        self.transfer_buttons(ui, Section::Shortcuts);
     }
 
     fn about_page(&mut self, ui: &mut egui::Ui) {

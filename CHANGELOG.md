@@ -22,7 +22,7 @@ All notable changes to MenYou are listed here. The format follows [Keep a Change
 
 - `bar.minimize_animation: false` ("Minimize animation" in the settings app) turns off Windows' minimize and restore animation while MenYou runs, since Windows plays it towards the centre of the screen.
 - `bar.window_count`: apps with several windows show a stacked plate, like Windows, or a number badge.
-- Settings app: saved looks (save the look as a theme, delete it, import and export `.yaml` looks), and a larger window that scrolls sideways instead of cutting rows off.
+- Settings app: saved looks (save the look as a theme, delete it, import and export `.yaml` looks), import and export of the bar settings, the shortcuts or everything, and a larger window that scrolls sideways instead of cutting rows off.
 - Icons for `menyou.exe` and the settings app (`tools/icons.py` draws them).
 
 ### Fixed
