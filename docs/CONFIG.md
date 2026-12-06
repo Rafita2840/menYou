@@ -46,6 +46,7 @@ pinned:
 | `background` | see below | glass | What is drawn behind the bar. |
 | `text` | `auto` \| `light` \| `dark` | `auto` | The colour of the clock and the bar's highlights. `auto` picks whichever reads better on the background. |
 | `accent` | `windows` \| `'#RRGGBB'` | `windows` | The start button's and the active app's colour, here and in the launcher and window picker. `windows` follows Windows' accent colour. |
+| `minimize_animation` | `true` \| `false` | `true` | Whether windows animate as they minimize and restore. Windows aims the animation at its own hidden taskbar, so it plays towards the centre of the screen. `false` turns it off while MenYou runs (Windows' "Animate windows when minimizing and maximizing", which covers maximizing too) and gives it back on quit; the change is never saved, so signing out also brings your own setting back. |
 
 ### `bar.background`
 

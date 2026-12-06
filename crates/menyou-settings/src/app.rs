@@ -451,6 +451,16 @@ impl Settings {
                     );
                 });
                 ui.end_row();
+                ui.label("Minimize animation");
+                ui.checkbox(
+                    &mut bar.minimize_animation,
+                    "Animate windows as they minimize and restore",
+                )
+                .on_hover_text(
+                    "Windows aims it at its own hidden taskbar, so it plays towards the \
+                     centre of the screen. Off turns it off while MenYou runs.",
+                );
+                ui.end_row();
             });
         ui.add_space(8.0);
         ui.weak("Height is at 100% scaling; MenYou scales it with each monitor.");
