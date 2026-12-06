@@ -99,6 +99,37 @@ pub fn scale(px: u32, dpi: u32) -> i32 {
     (px * dpi).div_ceil(96) as i32
 }
 
+/// Where a popup `width` wide goes so it is centred on a button whose centre is at
+/// `center`, without running past `left` or `right` (a monitor's edges, less a gap).
+pub fn popup_x(center: i32, width: i32, left: i32, right: i32) -> i32 {
+    let x = center - width / 2;
+    x.min(right - width).max(left)
+}
+
+/// The width of each of `count` tiles in a row, `gap` apart: `preferred` when they
+/// fit in `available`, else narrower, but never under `min`.
+pub fn tile_width(count: usize, preferred: i32, min: i32, available: i32, gap: i32) -> i32 {
+    let count = count.max(1) as i32;
+    let fits = (available - (count - 1) * gap) / count;
+    preferred.min(fits).max(min)
+}
+
+/// The largest rectangle with the aspect of `source` (width, height) that fits
+/// centred in the box `(x, y, w, h)`. An empty source fills the box.
+pub fn fit(source: (i32, i32), (x, y, w, h): (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+    let (sw, sh) = source;
+    if sw <= 0 || sh <= 0 || w <= 0 || h <= 0 {
+        return (x, y, w.max(0), h.max(0));
+    }
+    // Compare w/h with sw/sh without floats.
+    let (fw, fh) = if i64::from(w) * i64::from(sh) > i64::from(h) * i64::from(sw) {
+        ((i64::from(h) * i64::from(sw) / i64::from(sh)) as i32, h)
+    } else {
+        (w, (i64::from(w) * i64::from(sh) / i64::from(sw)) as i32)
+    };
+    (x + (w - fw) / 2, y + (h - fh) / 2, fw, fh)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,5 +191,31 @@ mod tests {
         assert_eq!(scale(48, 120), 60);
         assert_eq!(scale(48, 144), 72);
         assert_eq!(scale(5, 120), 7);
+    }
+
+    #[test]
+    fn popups_stay_on_the_monitor() {
+        assert_eq!(popup_x(500, 200, 0, 1000), 400);
+        assert_eq!(popup_x(50, 200, 8, 1000), 8);
+        assert_eq!(popup_x(980, 200, 0, 992), 792);
+        // Wider than the monitor: keep the left edge in view.
+        assert_eq!(popup_x(500, 2000, 0, 1000), 0);
+    }
+
+    #[test]
+    fn tiles_shrink_to_fit() {
+        assert_eq!(tile_width(3, 200, 100, 1000, 10), 200);
+        assert_eq!(tile_width(6, 200, 100, 1000, 10), 158);
+        assert_eq!(tile_width(20, 200, 100, 1000, 10), 100);
+        assert_eq!(tile_width(0, 200, 100, 1000, 10), 200);
+    }
+
+    #[test]
+    fn fit_keeps_the_aspect() {
+        // Wide source in a square box: full width, centred vertically.
+        assert_eq!(fit((1600, 900), (0, 0, 160, 160)), (0, 35, 160, 90));
+        // Tall source: full height, centred horizontally.
+        assert_eq!(fit((500, 1000), (10, 10, 100, 100)), (35, 10, 50, 100));
+        assert_eq!(fit((0, 0), (1, 2, 3, 4)), (1, 2, 3, 4));
     }
 }

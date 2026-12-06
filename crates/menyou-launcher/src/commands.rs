@@ -15,6 +15,10 @@ pub enum Command {
     Config,
     /// Opens the folder MenYou reads script commands from.
     Scripts,
+    /// Opens the settings app (T26).
+    Settings,
+    /// Brings up the quick terminal, or starts it (T30).
+    Terminal,
     /// Quits MenYou; the Windows taskbar comes back.
     Quit,
 }
@@ -40,14 +44,26 @@ const COMMANDS: &[(&str, Command, &str, &str)] = &[
     (
         "config",
         Command::Config,
-        "Open MenYou config",
-        "menyou settings yaml preferences",
+        "Edit MenYou config file",
+        "menyou yaml file text",
+    ),
+    (
+        "settings",
+        Command::Settings,
+        "Open MenYou settings",
+        "menyou config configuration preferences options theme look bar",
     ),
     (
         "scripts",
         Command::Scripts,
         "Open MenYou scripts folder",
         "menyou script commands",
+    ),
+    (
+        "terminal",
+        Command::Terminal,
+        "Quick terminal",
+        "quick terminal console shell command prompt cmd powershell",
     ),
     ("quit", Command::Quit, "Quit MenYou", "menyou exit close"),
 ];
@@ -87,5 +103,17 @@ mod tests {
         assert_eq!(parse("command:Lock"), Some(Command::Lock));
         assert_eq!(parse("command:nope"), None);
         assert_eq!(parse("lock"), None);
+    }
+
+    #[test]
+    fn config_finds_the_settings_app_first() {
+        use menyou_core::search::{History, rank};
+        let entries = entries();
+        for query in ["menyou config", "config", "settings", "menyou settings"] {
+            let first = rank(&entries, query, &History::default(), 0)[0];
+            assert_eq!(entries[first].id, "command:settings", "{query}");
+        }
+        let first = rank(&entries, "config file", &History::default(), 0)[0];
+        assert_eq!(entries[first].id, "command:config");
     }
 }

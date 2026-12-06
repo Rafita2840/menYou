@@ -1,5 +1,6 @@
-//! The bar's glass: DWM's blurred host backdrop under a tint, or the tint alone when
-//! Windows' transparency effects are off (T04).
+//! The bar's background: DWM's blurred host backdrop under a tint, or the tint alone when
+//! Windows' transparency effects are off (T04); or a solid colour, a gradient, or
+//! nothing (T23).
 
 use std::cell::RefCell;
 use windows::System::DispatcherQueueController;
@@ -7,8 +8,8 @@ use windows::UI::Color;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 
 use windows::UI::Composition::{
-    CompositionColorBrush, CompositionDrawingSurface, CompositionStretch, Compositor,
-    ContainerVisual, SpriteVisual,
+    CompositionBrush, CompositionDrawingSurface, CompositionStretch, Compositor, ContainerVisual,
+    SpriteVisual,
 };
 use windows::Win32::Foundation::{HWND, TRUE};
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
@@ -46,6 +47,23 @@ impl Tint {
     }
 }
 
+/// What is drawn behind a window's content.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Fill {
+    /// Blurred desktop under a tint; the tint alone, opaque, without transparency effects.
+    Glass(Tint),
+    /// One colour, at the tint's opacity.
+    Solid(Tint),
+    /// From one colour to another, left to right or top to bottom.
+    Gradient {
+        /// Each colour and where it sits, 0 to 1, in order.
+        stops: Vec<(Tint, f32)>,
+        vertical: bool,
+    },
+    /// Nothing at all.
+    Clear,
+}
+
 /// The compositor for the UI thread. Create one, on the thread that pumps messages.
 pub struct Renderer {
     // Keeps the thread's dispatcher queue, which the compositor needs, alive.
@@ -78,9 +96,10 @@ impl Renderer {
         self.painter.as_ref()
     }
 
-    /// Gives `hwnd` a glass background. The window must have been created with
-    /// `WS_EX_NOREDIRECTIONBITMAP`, so DWM draws only the visuals.
-    pub fn attach(&self, hwnd: HWND, tint: Tint, glass: bool) -> Result<Surface> {
+    /// Gives `hwnd` a background. The window must have been created with
+    /// `WS_EX_NOREDIRECTIONBITMAP`, so DWM draws only the visuals. `glass` is whether
+    /// Windows' transparency effects are on.
+    pub fn attach(&self, hwnd: HWND, fill: &Fill, glass: bool) -> Result<Surface> {
         // Lets the host backdrop brush see what is behind this window.
         let on = TRUE;
         unsafe {
@@ -100,12 +119,8 @@ impl Renderer {
         let backdrop = self.compositor.CreateSpriteVisual()?;
         backdrop.SetRelativeSizeAdjustment(full)?;
         backdrop.SetBrush(&self.compositor.CreateHostBackdropBrush()?)?;
-        let tint_brush = self
-            .compositor
-            .CreateColorBrushWithColor(tint.color(glass))?;
         let tint_visual = self.compositor.CreateSpriteVisual()?;
         tint_visual.SetRelativeSizeAdjustment(full)?;
-        tint_visual.SetBrush(&tint_brush)?;
         let content = self.compositor.CreateSpriteVisual()?;
         root.Children()?.InsertAtBottom(&backdrop)?;
         root.Children()?.InsertAtTop(&tint_visual)?;
@@ -113,26 +128,30 @@ impl Renderer {
         target.SetRoot(&root)?;
 
         let surface = Surface {
+            compositor: self.compositor.clone(),
             _target: target,
             _root: root,
             backdrop,
-            _tint_visual: tint_visual,
-            tint_brush,
+            tint_visual,
             content,
             drawing: RefCell::new(None),
+            shown: RefCell::new(None),
         };
-        surface.set(tint, glass)?;
+        surface.set(fill, glass)?;
         Ok(surface)
     }
 }
 
 /// One window's visuals. Dropping it detaches them.
 pub struct Surface {
+    compositor: Compositor,
     _target: DesktopWindowTarget,
     _root: ContainerVisual,
     backdrop: SpriteVisual,
-    _tint_visual: SpriteVisual,
-    tint_brush: CompositionColorBrush,
+    /// The colour or gradient over the backdrop.
+    tint_visual: SpriteVisual,
+    /// What `set` last showed, so an unchanged background makes no new brush.
+    shown: RefCell<Option<(Fill, bool)>>,
     /// Icons and text, over the tint.
     content: SpriteVisual,
     drawing: RefCell<Option<Drawing>>,
@@ -146,10 +165,47 @@ struct Drawing {
 }
 
 impl Surface {
-    /// Switches between glass and solid, or changes the tint. Applies at the next DWM frame.
-    pub fn set(&self, tint: Tint, glass: bool) -> Result<()> {
-        self.backdrop.SetIsVisible(glass)?;
-        self.tint_brush.SetColor(tint.color(glass))
+    /// Changes the background, or follows Windows' transparency effects (`glass`).
+    /// Applies at the next DWM frame.
+    pub fn set(&self, fill: &Fill, glass: bool) -> Result<()> {
+        let mut shown = self.shown.borrow_mut();
+        if shown
+            .as_ref()
+            .is_some_and(|(f, g)| f == fill && *g == glass)
+        {
+            return Ok(());
+        }
+        let c = &self.compositor;
+        let brush: Option<CompositionBrush> = match fill {
+            Fill::Glass(tint) => Some(c.CreateColorBrushWithColor(tint.color(glass))?.cast()?),
+            Fill::Solid(tint) => Some(c.CreateColorBrushWithColor(tint.color(true))?.cast()?),
+            Fill::Gradient {
+                stops: colors,
+                vertical,
+            } => {
+                let brush = c.CreateLinearGradientBrush()?;
+                // Relative to the visual: (0, 0) is its top left and (1, 1) its bottom right.
+                brush.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+                brush.SetEndPoint(if *vertical {
+                    Vector2 { X: 0.0, Y: 1.0 }
+                } else {
+                    Vector2 { X: 1.0, Y: 0.0 }
+                })?;
+                let stops = brush.ColorStops()?;
+                for (tint, offset) in colors {
+                    stops.Append(
+                        &c.CreateColorGradientStopWithOffsetAndColor(*offset, tint.color(true))?,
+                    )?;
+                }
+                Some(brush.cast()?)
+            }
+            Fill::Clear => None,
+        };
+        self.backdrop
+            .SetIsVisible(glass && matches!(fill, Fill::Glass(_)))?;
+        self.tint_visual.SetBrush(brush.as_ref())?;
+        *shown = Some((fill.clone(), glass));
+        Ok(())
     }
 
     /// Draws the bar's icons and text, `width` by `height` pixels. Call only when

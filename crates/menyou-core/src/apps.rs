@@ -182,21 +182,18 @@ pub enum Click {
     Activate(isize),
     /// The only window is already in front: minimize it.
     Minimize(isize),
+    /// Several windows: let the user pick one (T24).
+    Pick,
 }
 
 /// A left click: start the app if nothing is open; with one window, bring it to
-/// the front or minimize it if it already is; with several, bring up the one
-/// after the window in front, or the first.
+/// the front or minimize it if it already is; with several, open the window picker.
 pub fn click(slot: &Slot, foreground: Option<isize>) -> Click {
-    let windows = &slot.windows;
-    let Some(&first) = windows.first() else {
-        return Click::Launch;
-    };
-    let front = foreground.and_then(|f| windows.iter().position(|&w| w == f));
-    match front {
-        None => Click::Activate(first),
-        Some(_) if windows.len() == 1 => Click::Minimize(first),
-        Some(i) => Click::Activate(windows[(i + 1) % windows.len()]),
+    match slot.windows.as_slice() {
+        [] => Click::Launch,
+        [only] if foreground == Some(*only) => Click::Minimize(*only),
+        [only] => Click::Activate(*only),
+        _ => Click::Pick,
     }
 }
 
@@ -373,9 +370,8 @@ mod tests {
         assert_eq!(click(&slot(&[1]), None), Click::Activate(1));
         assert_eq!(click(&slot(&[1]), Some(9)), Click::Activate(1));
         assert_eq!(click(&slot(&[1]), Some(1)), Click::Minimize(1));
-        assert_eq!(click(&slot(&[1, 2, 3]), Some(9)), Click::Activate(1));
-        assert_eq!(click(&slot(&[1, 2, 3]), Some(2)), Click::Activate(3));
-        assert_eq!(click(&slot(&[1, 2, 3]), Some(3)), Click::Activate(1));
+        assert_eq!(click(&slot(&[1, 2, 3]), Some(9)), Click::Pick);
+        assert_eq!(click(&slot(&[1, 2]), Some(2)), Click::Pick);
     }
 
     #[test]

@@ -21,4 +21,6 @@ pub mod monitors;
 #[cfg(windows)]
 pub mod taskbar;
 #[cfg(windows)]
+pub mod thumbnail;
+#[cfg(windows)]
 pub mod tray;

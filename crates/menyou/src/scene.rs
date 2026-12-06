@@ -4,6 +4,7 @@
 use menyou_core::apps::Slot;
 use menyou_core::config::Alignment;
 use menyou_core::layout::{self, Item, Placed, Sizes};
+use menyou_core::look::Tone;
 use menyou_render::{Align, Color, Renderer, Shape, Surface};
 
 use crate::apps::icon_key;
@@ -24,16 +25,42 @@ pub struct View<'a> {
     pub accent: u32,
     /// The bitmap keys of the tray icons to show, in order.
     pub tray: &'a [String],
+    /// Light text on a dark bar, or dark text on a light one.
+    pub tone: Tone,
+    /// Draw a shadow under the text, for a bar with nothing behind it.
+    pub shadow: bool,
+}
+
+/// The colours of the things drawn on the bar.
+struct Palette {
+    text: Color,
+    hover: Color,
+    active: Color,
+    running: Color,
+    placeholder: Color,
+    shadow: Color,
 }
 
 const WHITE: u32 = 0xFFFFFF;
-const TEXT: Color = Color::new(WHITE, 1.0);
-const HOVER: Color = Color::new(WHITE, 0.08);
-const ACTIVE: Color = Color::new(WHITE, 0.06);
-const RUNNING: Color = Color::new(0x9D9D9D, 1.0);
+const BLACK: u32 = 0x000000;
+const LIGHT: Palette = Palette {
+    text: Color::new(WHITE, 1.0),
+    hover: Color::new(WHITE, 0.08),
+    active: Color::new(WHITE, 0.06),
+    running: Color::new(0x9D9D9D, 1.0),
+    placeholder: Color::new(WHITE, 0.25),
+    shadow: Color::new(BLACK, 0.6),
+};
+const DARK: Palette = Palette {
+    text: Color::new(0x1A1A1A, 1.0),
+    hover: Color::new(BLACK, 0.06),
+    active: Color::new(BLACK, 0.05),
+    running: Color::new(0x616161, 1.0),
+    placeholder: Color::new(BLACK, 0.2),
+    shadow: Color::new(WHITE, 0.6),
+};
 /// Windows' "needs attention" orange.
 const FLASHING: Color = Color::new(0xF7630C, 0.55);
-const PLACEHOLDER: Color = Color::new(WHITE, 0.25);
 
 /// Lengths for a bar `height` pixels tall, as Windows 11 draws a 48 px taskbar.
 struct Metrics {
@@ -84,6 +111,10 @@ pub fn paint(
     view: &View,
 ) -> Vec<Placed> {
     let m = Metrics::new(height);
+    let colors = match view.tone {
+        Tone::Light => &LIGHT,
+        Tone::Dark => &DARK,
+    };
     let painter = renderer.painter();
     let clock_text = painter
         .map(|p| {
@@ -129,7 +160,7 @@ pub fn paint(
         match p.item {
             Item::Start => {
                 if hovered {
-                    highlight(&mut shapes, p, HOVER);
+                    highlight(&mut shapes, p, colors.hover);
                 }
                 start_glyph(&mut shapes, p, h, &m, view.accent);
             }
@@ -138,9 +169,9 @@ pub fn paint(
                 if slot.flashing {
                     highlight(&mut shapes, p, FLASHING);
                 } else if hovered {
-                    highlight(&mut shapes, p, HOVER);
+                    highlight(&mut shapes, p, colors.hover);
                 } else if slot.active {
-                    highlight(&mut shapes, p, ACTIVE);
+                    highlight(&mut shapes, p, colors.active);
                 }
                 let side = m.icon as f32;
                 let (x, y) = (
@@ -163,14 +194,14 @@ pub fn paint(
                         w: side - m.u(4.0),
                         h: side - m.u(4.0),
                         radius: m.u(4.0),
-                        color: PLACEHOLDER,
+                        color: colors.placeholder,
                     });
                 }
                 if slot.running() {
                     let (w, color) = if slot.active {
                         (m.u(16.0), Color::new(view.accent, 1.0))
                     } else {
-                        (m.u(6.0), RUNNING)
+                        (m.u(6.0), colors.running)
                     };
                     let bar_h = m.u(3.0).max(2.0);
                     shapes.push(Shape::Rect {
@@ -192,7 +223,7 @@ pub fn paint(
                         w: side,
                         h: side,
                         radius: m.u(4.0),
-                        color: HOVER,
+                        color: colors.hover,
                     });
                 }
                 let side = m.tray_icon as f32;
@@ -206,23 +237,30 @@ pub fn paint(
             }
             Item::Clock => {
                 if hovered {
-                    highlight(&mut shapes, p, HOVER);
+                    highlight(&mut shapes, p, colors.hover);
                 }
                 let pad = m.u(12.0);
                 let line = m.font * 1.35;
                 let top = (h - 2.0 * line) / 2.0;
                 for (k, text) in [&view.clock.time, &view.clock.date].into_iter().enumerate() {
-                    shapes.push(Shape::Text {
-                        x: p.x as f32 + pad,
-                        y: top + k as f32 * line,
-                        w: p.width as f32 - 2.0 * pad,
-                        h: line,
-                        text,
-                        size: m.font,
-                        weight: 400,
-                        align: Align::Right,
-                        color: TEXT,
-                    });
+                    let y = top + k as f32 * line;
+                    let mut line_at = |dy: f32, color: Color| {
+                        shapes.push(Shape::Text {
+                            x: p.x as f32 + pad + dy,
+                            y: y + dy,
+                            w: p.width as f32 - 2.0 * pad,
+                            h: line,
+                            text,
+                            size: m.font,
+                            weight: 400,
+                            align: Align::Right,
+                            color,
+                        });
+                    };
+                    if view.shadow {
+                        line_at(m.u(1.0).max(1.0), colors.shadow);
+                    }
+                    line_at(0.0, colors.text);
                 }
             }
         }

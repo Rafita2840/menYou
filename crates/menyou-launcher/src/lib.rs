@@ -15,7 +15,7 @@ pub mod apps;
 mod run;
 
 #[cfg(windows)]
-pub use run::{Places, Ran, run};
+pub use run::{Places, Ran, open_settings, run};
 
 use std::path::Path;
 

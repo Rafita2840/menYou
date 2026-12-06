@@ -21,7 +21,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use menyou_core::apps::Pixels;
 use menyou_core::search::{self, Entry, History, Kind};
 use menyou_launcher::{Places, Ran};
-use menyou_render::{Align, Color, Renderer, Shape, Surface, Tint};
+use menyou_render::{Align, Color, Fill, Renderer, Shape, Surface, Tint};
 use menyou_shell::{clipboard, icons, monitors};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -287,7 +287,7 @@ fn show() {
         );
     }
     let surface = crate::app::with_renderer(|r| {
-        r.map(|r| r.attach(hwnd, TINT, crate::app::glass()))
+        r.map(|r| r.attach(hwnd, &Fill::Glass(TINT), crate::app::glass()))
             .transpose()
             .unwrap_or_else(|e| {
                 log::error!("could not give the launcher its glass: {e}");
@@ -417,8 +417,10 @@ pub fn run_shortcut(run: &str) {
     let Some(places) = with(|s| s.places.clone()) else {
         return;
     };
-    if menyou_launcher::run(run, false, &places) == Ran::Quit {
-        quit();
+    match menyou_launcher::run(run, false, &places) {
+        Ran::Quit => quit(),
+        Ran::Terminal => crate::app::toggle_terminal(),
+        _ => {}
     }
 }
 
@@ -771,7 +773,12 @@ fn run_selected(admin: bool) {
     let ran = menyou_launcher::run(&entry.id, admin, &places);
     if ran == Ran::Quit {
         quit();
-    } else if ran == Ran::Done && entry.kind != Kind::Ask {
+        return;
+    }
+    if ran == Ran::Terminal {
+        crate::app::toggle_terminal();
+    }
+    if matches!(ran, Ran::Done | Ran::Terminal) && entry.kind != Kind::Ask {
         with(|s| {
             s.history.record(&entry.id, now());
             if let Some(path) = &s.history_path

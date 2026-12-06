@@ -19,6 +19,8 @@ mod config_file;
 #[cfg(windows)]
 mod launcher;
 #[cfg(windows)]
+mod picker;
+#[cfg(windows)]
 mod scene;
 #[cfg(windows)]
 mod watchdog;
