@@ -94,6 +94,9 @@ pub struct Bar {
     /// screen; `false` turns it off while MenYou runs.
     #[serde(skip_serializing_if = "is_true")]
     pub minimize_animation: bool,
+    /// How a button shows that its app has several windows: stack, number or off.
+    #[serde(skip_serializing_if = "is_default")]
+    pub window_count: WindowCount,
 }
 
 impl Default for Bar {
@@ -107,6 +110,7 @@ impl Default for Bar {
             text: Text::Auto,
             accent: Accent::Windows,
             minimize_animation: true,
+            window_count: WindowCount::Stack,
         }
     }
 }
@@ -143,6 +147,19 @@ pub enum StartButton {
     Launcher,
     /// Windows' Start menu.
     Windows,
+}
+
+/// How an app's button shows that it has more than one window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowCount {
+    /// Like Windows: a second plate stacked behind the button's highlight.
+    #[default]
+    Stack,
+    /// A badge with the number of windows at the icon's top right.
+    Number,
+    /// Nothing.
+    Off,
 }
 
 /// Smallest and largest bar height in pixels at 100% scaling.

@@ -23,6 +23,10 @@ pub struct Facts {
     pub cloaked: bool,
     /// On no virtual desktop: a packaged app Windows preloaded and keeps hidden.
     pub on_no_desktop: bool,
+    /// A packaged app's frame (`ApplicationFrameWindow`) with no app inside it
+    /// (no `Windows.UI.Core.CoreWindow` child), as when Windows preloads or
+    /// suspends the app out of sight.
+    pub empty_frame: bool,
     pub class: String,
     /// The executable's file name, such as `explorer.exe`.
     pub process: String,
@@ -41,7 +45,9 @@ const SHELL_CLASSES: [&str; 5] = [
 /// no owner unless it asks to be an app window; not a tool window or one that
 /// never takes the focus; not removed from the taskbar. Cloaked windows stay
 /// (window managers cloak other workspaces' windows), except packaged apps on no
-/// virtual desktop, which Windows preloads and keeps hidden.
+/// virtual desktop, which Windows preloads and keeps hidden, cloaked frames with
+/// no app inside (Settings waiting in the background), and cloaked bare core
+/// windows (the Windows Input Experience).
 pub fn is_app(facts: &Facts) -> bool {
     let explorer = facts.process.eq_ignore_ascii_case("explorer.exe");
     let shell = explorer && SHELL_CLASSES.contains(&facts.class.as_str());
@@ -50,6 +56,9 @@ pub fn is_app(facts: &Facts) -> bool {
         && facts
             .process
             .eq_ignore_ascii_case("ApplicationFrameHost.exe");
+    let hidden_frame = facts.cloaked && facts.empty_frame;
+    // Packaged apps show through their frame; a core window on its own is system UI.
+    let bare_core = facts.cloaked && facts.class == "Windows.UI.Core.CoreWindow";
     facts.top_level
         && facts.visible
         && !facts.title.trim().is_empty()
@@ -59,6 +68,8 @@ pub fn is_app(facts: &Facts) -> bool {
         && !facts.deleted
         && !shell
         && !ghost
+        && !hidden_frame
+        && !bare_core
 }
 
 /// Whether an app id is a file path (`C:\…`, `\\server\…`, `%VAR%\…`) rather than
@@ -289,6 +300,29 @@ mod tests {
         facts.process = "ApplicationFrameHost.exe".into();
         facts.on_no_desktop = true;
         assert!(!is_app(&facts));
+    }
+
+    #[test]
+    fn hidden_packaged_frames_and_core_windows_are_not_apps() {
+        // Settings waiting in the background: a cloaked frame with no app in it.
+        let mut frame = app_window();
+        frame.process = "ApplicationFrameHost.exe".into();
+        frame.class = "ApplicationFrameWindow".into();
+        frame.cloaked = true;
+        frame.empty_frame = true;
+        assert!(!is_app(&frame));
+        // The same app open on screen, or minimized (not cloaked), stays.
+        frame.empty_frame = false;
+        assert!(is_app(&frame));
+        frame.empty_frame = true;
+        frame.cloaked = false;
+        assert!(is_app(&frame));
+        // The Windows Input Experience.
+        let mut input = app_window();
+        input.process = "TextInputHost.exe".into();
+        input.class = "Windows.UI.Core.CoreWindow".into();
+        input.cloaked = true;
+        assert!(!is_app(&input));
     }
 
     #[test]

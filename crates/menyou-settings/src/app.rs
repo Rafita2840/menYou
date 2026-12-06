@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 
 use eframe::egui::{self, Color32, RichText};
 use menyou_core::config::{
-    Alignment, Config, DEFAULT_HOTKEY, Edge, HEIGHT_RANGE, Shortcut, StartButton,
+    Alignment, Config, DEFAULT_HOTKEY, Edge, HEIGHT_RANGE, Shortcut, StartButton, WindowCount,
 };
 use menyou_core::hotkey::Hotkey;
 use menyou_core::look::{Accent, Background, Direction, GLASS_OPACITY, Paint, Rgb, Style, Text};
@@ -45,7 +45,13 @@ pub fn run(path: PathBuf, owner: Option<Owner>) -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("MenYou settings")
             .with_inner_size([760.0, 560.0])
-            .with_min_inner_size([560.0, 400.0]),
+            .with_min_inner_size([560.0, 400.0])
+            // MenYou's own, rather than egui's.
+            .with_icon(egui::IconData {
+                rgba: include_bytes!("../../../assets/settings-64.rgba").to_vec(),
+                width: 64,
+                height: 64,
+            }),
         ..Default::default()
     };
     eframe::run_native(
@@ -449,6 +455,19 @@ impl Settings {
                         StartButton::Windows,
                         "Windows' Start menu",
                     );
+                });
+                ui.end_row();
+                ui.label("Several windows");
+                ui.horizontal(|ui| {
+                    ui.radio_value(
+                        &mut bar.window_count,
+                        WindowCount::Stack,
+                        "Stacked, like Windows",
+                    )
+                    .on_hover_text("A second plate behind the highlighted button");
+                    ui.radio_value(&mut bar.window_count, WindowCount::Number, "Number")
+                        .on_hover_text("A badge with the number of windows");
+                    ui.radio_value(&mut bar.window_count, WindowCount::Off, "Off");
                 });
                 ui.end_row();
                 ui.label("Minimize animation");

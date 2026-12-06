@@ -19,9 +19,9 @@ use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyS
 use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
 use windows::Win32::UI::WindowsAndMessaging::{
     CHILDID_SELF, DeregisterShellHookWindow, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_HIDE,
-    EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EnumWindows, GA_ROOT,
-    GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetForegroundWindow, GetPropW, GetWindow,
-    GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
+    EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EnumWindows, FindWindowExW,
+    GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetForegroundWindow, GetPropW,
+    GetWindow, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
     IsWindowVisible, OBJID_WINDOW, PostMessageW, RegisterShellHookWindow, RegisterWindowMessageW,
     SC_CLOSE, SC_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindowAsync, SwitchToThisWindow,
     WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_SYSCOMMAND, WS_EX_APPWINDOW,
@@ -191,6 +191,9 @@ fn found(window: HWND, own: u32, paths: &mut HashMap<u32, String>) -> Option<Fou
         if elsewhere && !on_no_desktop {
             return None;
         }
+        let class = text(|buffer| GetClassNameW(window, buffer));
+        let empty_frame = class == "ApplicationFrameWindow"
+            && FindWindowExW(Some(window), None, w!("Windows.UI.Core.CoreWindow"), None).is_err();
         let facts = Facts {
             top_level: GetAncestor(window, GA_ROOT) == window,
             visible: true,
@@ -202,7 +205,8 @@ fn found(window: HWND, own: u32, paths: &mut HashMap<u32, String>) -> Option<Fou
             deleted: !GetPropW(window, w!("ITaskList_Deleted")).is_invalid(),
             cloaked,
             on_no_desktop,
-            class: text(|buffer| GetClassNameW(window, buffer)),
+            empty_frame,
+            class,
             process: name,
         };
         if !is_app(&facts) {
