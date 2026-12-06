@@ -55,7 +55,11 @@ pub enum Fill {
     /// One colour, at the tint's opacity.
     Solid(Tint),
     /// From one colour to another, left to right or top to bottom.
-    Gradient { stops: Vec<Tint>, vertical: bool },
+    Gradient {
+        /// Each colour and where it sits, 0 to 1, in order.
+        stops: Vec<(Tint, f32)>,
+        vertical: bool,
+    },
     /// Nothing at all.
     Clear,
 }
@@ -188,11 +192,9 @@ impl Surface {
                     Vector2 { X: 1.0, Y: 0.0 }
                 })?;
                 let stops = brush.ColorStops()?;
-                let last = colors.len().saturating_sub(1).max(1) as f32;
-                for (i, tint) in colors.iter().enumerate() {
-                    let offset = i as f32 / last;
+                for (tint, offset) in colors {
                     stops.Append(
-                        &c.CreateColorGradientStopWithOffsetAndColor(offset, tint.color(true))?,
+                        &c.CreateColorGradientStopWithOffsetAndColor(*offset, tint.color(true))?,
                     )?;
                 }
                 Some(brush.cast()?)

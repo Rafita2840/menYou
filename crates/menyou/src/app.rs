@@ -189,7 +189,11 @@ fn fill(background: &Background) -> Fill {
         Style::Glass => Fill::Glass(tint(background.color)),
         Style::Solid => Fill::Solid(tint(background.color)),
         Style::Gradient => Fill::Gradient {
-            stops: background.gradient().into_iter().map(tint).collect(),
+            stops: background
+                .gradient()
+                .into_iter()
+                .map(|(paint, at)| (tint(paint), at))
+                .collect(),
             vertical: background.direction == look::Direction::Vertical,
         },
         Style::Transparent => Fill::Clear,

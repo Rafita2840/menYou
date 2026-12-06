@@ -168,6 +168,75 @@ pub enum Text {
     Dark,
 }
 
+/// A gradient colour between the ends, and where it sits.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(from = "StopText", into = "StopText")]
+pub struct Stop {
+    pub color: Paint,
+    /// From 0 (where the gradient starts) to 1 (where it ends); `None` spaces the
+    /// stops evenly.
+    pub at: Option<f32>,
+}
+
+impl From<Paint> for Stop {
+    fn from(color: Paint) -> Self {
+        Self { color, at: None }
+    }
+}
+
+impl From<Rgb> for Stop {
+    fn from(rgb: Rgb) -> Self {
+        Paint::from(rgb).into()
+    }
+}
+
+/// How a stop is written: a colour alone, or `{ color, at }`.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+enum StopText {
+    Color(Paint),
+    At {
+        color: Paint,
+        /// From 0 (start) to 1 (end).
+        #[schemars(range(min = 0.0, max = 1.0))]
+        at: f32,
+    },
+}
+
+impl From<StopText> for Stop {
+    fn from(text: StopText) -> Self {
+        match text {
+            StopText::Color(color) => Self { color, at: None },
+            StopText::At { color, at } => Self {
+                color,
+                at: Some(at),
+            },
+        }
+    }
+}
+
+impl From<Stop> for StopText {
+    fn from(stop: Stop) -> Self {
+        match stop.at {
+            None => Self::Color(stop.color),
+            Some(at) => Self::At {
+                color: stop.color,
+                at,
+            },
+        }
+    }
+}
+
+impl JsonSchema for Stop {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Stop".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        StopText::json_schema(generator)
+    }
+}
+
 /// The bar's background.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -183,9 +252,10 @@ pub struct Background {
     pub opacity: Option<f32>,
     /// The gradient's last colour.
     pub gradient_to: Paint,
-    /// More gradient colours, between `color` and `gradient_to`, evenly spaced.
+    /// More gradient colours between `color` and `gradient_to`: a colour, evenly
+    /// spaced, or `{ color, at }` with `at` from 0 (start) to 1 (end).
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub gradient_stops: Vec<Paint>,
+    pub gradient_stops: Vec<Stop>,
     /// Which way the gradient runs.
     pub direction: Direction,
 }
@@ -219,19 +289,58 @@ impl Background {
             .clamp(0.0, 1.0)
     }
 
-    /// Every gradient colour in order: `color`, the stops, then `gradient_to`.
-    pub fn gradient(&self) -> Vec<Paint> {
+    /// Every gradient colour with where it sits, 0 to 1, in order along the bar:
+    /// `color` at 0, the stops, then `gradient_to` at 1.
+    pub fn gradient(&self) -> Vec<(Paint, f32)> {
         let mut colors = Vec::with_capacity(self.gradient_stops.len() + 2);
-        colors.push(self.color);
-        colors.extend(&self.gradient_stops);
-        colors.push(self.gradient_to);
+        colors.push((self.color, 0.0));
+        colors.extend(
+            self.gradient_stops
+                .iter()
+                .enumerate()
+                .map(|(i, stop)| (stop.color, self.stop_at(i))),
+        );
+        colors.push((self.gradient_to, 1.0));
+        // Stable, so stops at the same place keep their order.
+        colors.sort_by(|a, b| a.1.total_cmp(&b.1));
         colors
+    }
+
+    /// Where stop `i` sits: its own `at`, else evenly spaced between the ends.
+    pub fn stop_at(&self, i: usize) -> f32 {
+        let even = (i + 1) as f32 / (self.gradient_stops.len() + 1) as f32;
+        self.gradient_stops
+            .get(i)
+            .and_then(|s| s.at)
+            .unwrap_or(even)
+            .clamp(0.0, 1.0)
+    }
+
+    /// The gradient's colours in the order they are written: `color`, the stops'
+    /// colours, `gradient_to`.
+    pub fn colors_mut(&mut self) -> Vec<&mut Paint> {
+        let mut colors = vec![&mut self.color];
+        colors.extend(self.gradient_stops.iter_mut().map(|s| &mut s.color));
+        colors.push(&mut self.gradient_to);
+        colors
+    }
+
+    /// Swaps two of the gradient's colours, counted as in [`Self::colors_mut`];
+    /// where they sit stays.
+    pub fn swap_colors(&mut self, a: usize, b: usize) {
+        let mut colors = self.colors_mut();
+        if a < colors.len() && b < colors.len() && a != b {
+            let (pa, pb) = (*colors[a], *colors[b]);
+            *colors[a] = pb;
+            *colors[b] = pa;
+        }
     }
 
     /// Whether light text reads better than dark on this background. `glass_on` is
     /// whether Windows' transparency effects are on; `windows` is Windows' accent.
     pub fn wants_light_text(&self, glass_on: bool, windows: u32) -> bool {
         let lum = |paint: Paint| paint.resolve(windows).luminance();
+        let lum_at = |&(paint, _): &(Paint, f32)| lum(paint);
         let lum = match self.style {
             // The wallpaper could be anything; light text with a shadow is safest.
             Style::Transparent => return true,
@@ -242,7 +351,7 @@ impl Background {
             Style::Glass | Style::Solid => lum(self.color),
             Style::Gradient => {
                 let colors = self.gradient();
-                colors.iter().map(|c| lum(*c)).sum::<f32>() / colors.len() as f32
+                colors.iter().map(lum_at).sum::<f32>() / colors.len() as f32
             }
         };
         // Where black and white text have the same contrast ratio.
@@ -358,7 +467,7 @@ mod tests {
         assert_eq!(darker.gradient().len(), 5);
         assert_eq!(
             gradient.gradient(),
-            [Rgb(0xFFFFFF).into(), Rgb(0xDDDDDD).into()]
+            [(Rgb(0xFFFFFF).into(), 0.0), (Rgb(0xDDDDDD).into(), 1.0)]
         );
         // A background in Windows' accent takes its tone from that accent.
         let accent = Background {
@@ -368,6 +477,33 @@ mod tests {
         };
         assert_eq!(tone(Text::Auto, &accent, true, 0x003E92), Tone::Light);
         assert_eq!(tone(Text::Auto, &accent, true, 0xFFD700), Tone::Dark);
+    }
+
+    #[test]
+    fn stops_sit_evenly_or_where_told() {
+        let mut b: Background = serde_yaml_ng::from_str(
+            "style: gradient\ncolor: '#000000'\ngradient_to: '#FFFFFF'\n\
+             gradient_stops: ['#FF0000', { color: '#00FF00', at: 0.1 }]\n",
+        )
+        .unwrap();
+        assert_eq!(b.gradient_stops[0], Rgb(0xFF0000).into());
+        assert_eq!(b.gradient_stops[1].at, Some(0.1));
+        let at: Vec<f32> = b.gradient().iter().map(|c| c.1).collect();
+        // Sorted along the bar: the green stop at 0.1 comes before the red at 1/3.
+        assert_eq!(at, [0.0, 0.1, 1.0 / 3.0, 1.0]);
+        assert_eq!(b.gradient()[1].0, Rgb(0x00FF00).into());
+        // Written back the same way.
+        let text = serde_yaml_ng::to_string(&b).unwrap();
+        assert!(text.contains("- '#FF0000'"), "{text}");
+        assert!(text.contains("at: 0.1"), "{text}");
+        // Swapping colours keeps the places.
+        b.swap_colors(0, 3);
+        assert_eq!(b.color, Rgb(0xFFFFFF).into());
+        assert_eq!(b.gradient_to, Rgb(0).into());
+        b.swap_colors(1, 2);
+        assert_eq!(b.gradient_stops[0].color, Rgb(0x00FF00).into());
+        assert_eq!(b.gradient_stops[1].at, Some(0.1));
+        b.swap_colors(0, 9);
     }
 
     #[test]

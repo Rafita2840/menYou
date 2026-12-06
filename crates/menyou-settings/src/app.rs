@@ -513,14 +513,50 @@ impl Settings {
                     } else {
                         "Colour"
                     });
-                    paint_edit(ui, &mut b.color);
+                    let gradient = b.style == Style::Gradient;
+                    let last = b.gradient_stops.len() + 1;
+                    // Moves between colours, applied after the rows are drawn.
+                    let mut swap: Option<(usize, usize)> = None;
+                    let mut arrows = |ui: &mut egui::Ui, i: usize| {
+                        if !gradient {
+                            return;
+                        }
+                        let up = ui.add_enabled(i > 0, egui::Button::new("⏶").small());
+                        if up.on_hover_text("Swap with the colour before").clicked() {
+                            swap = Some((i, i - 1));
+                        }
+                        let down = ui.add_enabled(i < last, egui::Button::new("⏷").small());
+                        if down.on_hover_text("Swap with the colour after").clicked() {
+                            swap = Some((i, i + 1));
+                        }
+                    };
+                    ui.horizontal(|ui| {
+                        paint_edit(ui, "color", &mut b.color);
+                        arrows(ui, 0);
+                    });
                     ui.end_row();
-                    if b.style == Style::Gradient {
+                    if gradient {
+                        let at: Vec<f32> =
+                            (0..b.gradient_stops.len()).map(|i| b.stop_at(i)).collect();
                         let mut remove = None;
                         for (i, stop) in b.gradient_stops.iter_mut().enumerate() {
                             ui.label("Then");
                             ui.horizontal(|ui| {
-                                paint_edit(ui, stop);
+                                paint_edit(ui, ("stop", i), &mut stop.color);
+                                let mut place = at[i];
+                                let slider = ui
+                                    .add(
+                                        egui::Slider::new(&mut place, 0.0..=1.0)
+                                            .custom_formatter(|v, _| format!("{:.0}%", v * 100.0))
+                                            .custom_parser(|t| {
+                                                t.trim().trim_end_matches('%').parse::<f64>().ok().map(|v| v / 100.0)
+                                            }),
+                                    )
+                                    .on_hover_text("Where this colour sits, from the start (0%) to the end (100%)");
+                                if slider.changed() {
+                                    stop.at = Some(place);
+                                }
+                                arrows(ui, i + 1);
                                 if ui.small_button("Remove").clicked() {
                                     remove = Some(i);
                                 }
@@ -531,14 +567,33 @@ impl Settings {
                             b.gradient_stops.remove(i);
                         }
                         ui.label("To");
-                        paint_edit(ui, &mut b.gradient_to);
+                        ui.horizontal(|ui| {
+                            paint_edit(ui, "to", &mut b.gradient_to);
+                            arrows(ui, last);
+                        });
                         ui.end_row();
                         ui.label("");
-                        if ui.button("+ Add a colour").clicked() {
-                            // The new colour goes before the last one, starting as it.
-                            b.gradient_stops.push(b.gradient_to);
-                        }
+                        ui.horizontal(|ui| {
+                            if ui.button("+ Add a colour").clicked() {
+                                // Before the last colour, starting as it.
+                                b.gradient_stops.push(b.gradient_to.into());
+                            }
+                            let placed = b.gradient_stops.iter().any(|s| s.at.is_some());
+                            if ui
+                                .add_enabled(placed, egui::Button::new("Space evenly"))
+                                .clicked()
+                            {
+                                for stop in &mut b.gradient_stops {
+                                    stop.at = None;
+                                }
+                            }
+                        });
                         ui.end_row();
+                    }
+                    if let Some((x, y)) = swap {
+                        b.swap_colors(x, y);
+                    }
+                    if gradient {
                         ui.label("Direction");
                         ui.horizontal(|ui| {
                             ui.radio_value(
@@ -580,7 +635,7 @@ impl Settings {
                 });
                 ui.end_row();
                 ui.label("Accent");
-                paint_edit(ui, &mut accent);
+                paint_edit(ui, "accent", &mut accent);
                 ui.end_row();
             });
         if let Some(name) = picked {
@@ -786,7 +841,7 @@ fn style_name(style: Style) -> &'static str {
 }
 
 /// A colour that can follow Windows' accent: a checkbox, and a picker when it doesn't.
-fn paint_edit(ui: &mut egui::Ui, paint: &mut Paint) {
+fn paint_edit(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, paint: &mut Paint) {
     ui.horizontal(|ui| {
         let mut follow = *paint == Paint::Windows;
         if ui.checkbox(&mut follow, "Windows' accent").changed() {
@@ -798,8 +853,36 @@ fn paint_edit(ui: &mut egui::Ui, paint: &mut Paint) {
         }
         if let Paint::Color(rgb) = paint {
             color_edit(ui, rgb);
+            hex_edit(ui, salt, rgb);
         }
     });
+}
+
+/// The colour as #RRGGBB text, to copy or paste one.
+fn hex_edit(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, rgb: &mut Rgb) {
+    let id = egui::Id::unique(("hex", salt));
+    // While typing, the text is kept as typed; otherwise it shows the colour.
+    let mut text = ui
+        .data_mut(|d| d.get_temp::<String>(id))
+        .unwrap_or_else(|| String::from(*rgb));
+    let response = ui.add(
+        egui::TextEdit::singleline(&mut text)
+            .id(id)
+            .desired_width(72.0)
+            .hint_text("#RRGGBB"),
+    );
+    if response.changed() {
+        let hex = text.trim().trim_start_matches('#');
+        if let Ok(color) = Rgb::try_from(format!("#{hex}")) {
+            *rgb = color;
+        }
+    }
+    if response.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, text));
+    } else {
+        ui.data_mut(|d| d.remove::<String>(id));
+    }
+    response.on_hover_text("Type or paste a colour, such as #FF7E5F");
 }
 
 fn color_edit(ui: &mut egui::Ui, rgb: &mut Rgb) {

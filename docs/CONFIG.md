@@ -55,7 +55,7 @@ pinned:
 | `color` | `'#RRGGBB'` \| `windows` | `'#1C1C1C'` | The tint over the glass, the solid colour, or where the gradient starts. `windows` follows Windows' accent colour. Quote a `#` colour: YAML reads `#` as a comment. |
 | `opacity` | number, 0 to 1 | `0.72` for glass, `1` otherwise | How much of the colours shows. |
 | `gradient_to` | `'#RRGGBB'` \| `windows` | `'#2B2B40'` | Where the gradient ends. |
-| `gradient_stops` | list of `'#RRGGBB'` \| `windows` | empty | More colours between `color` and `gradient_to`, evenly spaced, such as `['#FF7E5F', '#FEB47B']`. |
+| `gradient_stops` | list of colours, or `{ color, at }` | empty | More colours between `color` and `gradient_to`, such as `['#FF7E5F', { color: '#FEB47B', at: 0.8 }]`. A colour alone is spaced evenly; `at` places it, from `0` (where `color` is) to `1` (where `gradient_to` is). In the settings app, the slider next to a colour sets `at`, the arrows swap colours, and the text box takes a pasted `#RRGGBB`. |
 | `direction` | `horizontal` \| `vertical` | `horizontal` | Which way the gradient runs: left to right, or top to bottom. |
 
 Changes to `background`, `text` and `accent` apply in place, without rebuilding the bars.
