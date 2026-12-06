@@ -15,6 +15,7 @@ workspace = true
 
 [dependencies]
 menyou-core.workspace = true
+serde_yaml_ng.workspace = true
 
 # The settings app is a separate process, started only when opened (D7), so its
 # toolkit never counts toward MenYou's idle budget (D13). glow (OpenGL) keeps it
@@ -23,5 +24,7 @@ menyou-core.workspace = true
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
 # The icons egui's own widgets use, such as the colour picker's copy button.
 egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
+# Open and save dialogs for importing and exporting looks.
+rfd = { version = "0.18", default-features = false }
 # To close when the MenYou that opened it quits.
 windows = { workspace = true, features = ["Win32_System_Threading"] }

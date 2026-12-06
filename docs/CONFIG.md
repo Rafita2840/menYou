@@ -129,7 +129,7 @@ A theme sets the bar's look in one key, and is a small file you can share. Defau
 theme: light
 ```
 
-Built in: `glass` (Windows' dark glass), `solid` (your Windows accent colour), `light` (white glass with dark text) and `oled` (black). In the settings app, picking a theme clears your own `background`, `text` and `accent` so the theme shows; changing any of them there switches to Custom (no `theme`). Any other name is a file in the `themes` folder next to the config, such as `themes\sunset.yaml`:
+Built in: `glass` (Windows' dark glass), `solid` (your Windows accent colour), `light` (white glass with dark text) and `oled` (black). In the settings app, picking a theme clears your own `background`, `text` and `accent` so the theme shows; changing any of them there switches to Custom (no `theme`). Its "Saved looks" row saves the look shown as a theme file under a name of yours, deletes one, exports the look to a `.yaml` file to share, and imports such a file into the themes folder. Any other name is a file in the `themes` folder next to the config, such as `themes\sunset.yaml`:
 
 ```yaml
 # yaml-language-server: $schema=../theme.schema.json

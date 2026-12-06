@@ -11,7 +11,7 @@ use menyou_core::config::{
 };
 use menyou_core::hotkey::Hotkey;
 use menyou_core::look::{Accent, Background, Direction, GLASS_OPACITY, Paint, Rgb, Style, Text};
-use menyou_core::theme::BUILT_IN;
+use menyou_core::theme::{BUILT_IN, Theme};
 
 use crate::owner::Owner;
 
@@ -44,7 +44,7 @@ pub fn run(path: PathBuf, owner: Option<Owner>) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("MenYou settings")
-            .with_inner_size([760.0, 560.0])
+            .with_inner_size([960.0, 660.0])
             .with_min_inner_size([560.0, 400.0])
             // MenYou's own, rather than egui's.
             .with_icon(egui::IconData {
@@ -97,6 +97,18 @@ struct Settings {
     owner: Option<Owner>,
     /// MenYou quit while there were unsaved edits, so the app stayed open.
     owner_gone: bool,
+    /// The name typed for saving the look.
+    look_name: String,
+    /// What the last look action did, or why it failed.
+    look_note: Option<(bool, String)>,
+}
+
+/// Something done with saved looks, applied after the page is drawn.
+enum LookAction {
+    Save,
+    Delete(String),
+    Import,
+    Export,
 }
 
 /// A keys box.
@@ -183,6 +195,8 @@ impl Settings {
             recording: None,
             owner,
             owner_gone: false,
+            look_name: String::new(),
+            look_note: None,
         };
         s.reload();
         s
@@ -317,7 +331,7 @@ impl eframe::App for Settings {
             ui.add_space(6.0);
         });
         egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
+            egui::ScrollArea::both().show(ui, |ui| {
                 ui.add_enabled_ui(self.saved.is_some(), |ui| match self.page {
                     Page::Bar => self.bar_page(ui),
                     Page::Look => self.look_page(ui),
@@ -507,6 +521,112 @@ impl Settings {
         .unwrap_or_else(|_| own(&self.edit))
     }
 
+    /// Does a saved-look action on the look shown; returns the theme to pick after.
+    fn look_action(
+        &mut self,
+        action: LookAction,
+        shown: &(Background, Text, Accent),
+    ) -> Option<String> {
+        let result = match action {
+            LookAction::Save => {
+                let name = self.look_name.trim().to_owned();
+                self.write_look(&name, &look_text(shown)).map(|()| {
+                    self.look_name.clear();
+                    (
+                        Some(name.clone()),
+                        format!("Saved as \"{name}\". Save below to keep it picked."),
+                    )
+                })
+            }
+            LookAction::Delete(name) => {
+                std::fs::remove_file(self.themes_dir().join(format!("{name}.yaml")))
+                    .map(|()| (Some(String::new()), format!("Deleted \"{name}\".")))
+                    .map_err(|e| format!("Could not delete \"{name}\": {e}"))
+            }
+            LookAction::Import => self.import_look(),
+            LookAction::Export => {
+                let name = if self.edit.theme.is_empty() {
+                    "my look".to_owned()
+                } else {
+                    self.edit.theme.clone()
+                };
+                let path = rfd::FileDialog::new()
+                    .set_title("Export this look")
+                    .set_file_name(format!("{name}.yaml"))
+                    .add_filter("MenYou look", &["yaml"])
+                    .save_file()?;
+                std::fs::write(&path, look_text(shown))
+                    .map(|()| (None, format!("Exported to {}.", path.display())))
+                    .map_err(|e| format!("Could not export: {e}"))
+            }
+        };
+        match result {
+            Ok((pick, note)) => {
+                // Nothing to say when a dialog was cancelled.
+                if !note.is_empty() {
+                    self.look_note = Some((true, note));
+                }
+                pick
+            }
+            Err(e) => {
+                self.look_note = Some((false, e));
+                None
+            }
+        }
+    }
+
+    /// Copies a look file someone shared into the themes folder, under a name of
+    /// its own, and picks it.
+    fn import_look(&mut self) -> Result<(Option<String>, String), String> {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Import a look")
+            .add_filter("MenYou look", &["yaml", "yml"])
+            .pick_file()
+        else {
+            return Ok((None, String::new()));
+        };
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("Could not read it: {e}"))?;
+        serde_yaml_ng::from_str::<Theme>(&text)
+            .map_err(|e| format!("That file is not a MenYou look: {e}"))?;
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "imported".into());
+        let base = clean_name(&stem);
+        let taken = self.theme_names();
+        let name = (1..)
+            .map(|i| {
+                if i == 1 {
+                    base.clone()
+                } else {
+                    format!("{base} {i}")
+                }
+            })
+            .find(|n| !taken.iter().any(|t| t.eq_ignore_ascii_case(n)))
+            .unwrap_or(base);
+        self.write_look(&name, &text)?;
+        Ok((
+            Some(name.clone()),
+            format!("Imported as \"{name}\". Save below to keep it picked."),
+        ))
+    }
+
+    /// Writes `themes/<name>.yaml`, refusing the built-in names.
+    fn write_look(&self, name: &str, text: &str) -> Result<(), String> {
+        if name != clean_name(name) {
+            return Err("Use letters, numbers, spaces, - and _ for the name.".into());
+        }
+        if BUILT_IN.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) {
+            return Err(format!(
+                "\"{name}\" is a built-in theme; pick another name."
+            ));
+        }
+        let dir = self.themes_dir();
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Could not save: {e}"))?;
+        std::fs::write(dir.join(format!("{name}.yaml")), text)
+            .map_err(|e| format!("Could not save: {e}"))
+    }
+
     fn look_page(&mut self, ui: &mut egui::Ui) {
         let themes = self.theme_names();
         let shown = self.shown_look();
@@ -514,6 +634,7 @@ impl Settings {
         ui.heading("Look");
         ui.add_space(8.0);
         let mut picked: Option<String> = None;
+        let mut action: Option<LookAction> = None;
         egui::Grid::new("look")
             .num_columns(2)
             .spacing([24.0, 12.0])
@@ -543,6 +664,57 @@ impl Settings {
                         }
                     });
                 ui.end_row();
+
+                ui.label("Saved looks");
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.look_name)
+                            .desired_width(140.0)
+                            .hint_text("Name"),
+                    );
+                    let named = !self.look_name.trim().is_empty();
+                    if ui
+                        .add_enabled(named, egui::Button::new("Save this look"))
+                        .on_hover_text("Saves the background, text and accent as a theme you can pick above")
+                        .clicked()
+                    {
+                        action = Some(LookAction::Save);
+                    }
+                    let own = !self.edit.theme.is_empty()
+                        && !BUILT_IN.iter().any(|(n, _)| n.eq_ignore_ascii_case(&self.edit.theme));
+                    if ui
+                        .add_enabled(own, egui::Button::new("Delete"))
+                        .on_hover_text("Deletes the saved look picked above")
+                        .clicked()
+                    {
+                        action = Some(LookAction::Delete(self.edit.theme.clone()));
+                    }
+                    ui.separator();
+                    if ui
+                        .button("Import…")
+                        .on_hover_text("Adds a look from a .yaml file someone shared")
+                        .clicked()
+                    {
+                        action = Some(LookAction::Import);
+                    }
+                    if ui
+                        .button("Export…")
+                        .on_hover_text("Saves this look to a .yaml file you can share")
+                        .clicked()
+                    {
+                        action = Some(LookAction::Export);
+                    }
+                });
+                ui.end_row();
+                if let Some((ok, note)) = &self.look_note {
+                    ui.label("");
+                    if *ok {
+                        ui.weak(note);
+                    } else {
+                        ui.colored_label(ERROR, note);
+                    }
+                    ui.end_row();
+                }
 
                 ui.label("Background");
                 egui::ComboBox::from_id_salt("style")
@@ -689,9 +861,21 @@ impl Settings {
                 paint_edit(ui, "accent", &mut accent);
                 ui.end_row();
             });
+        if let Some(action) = action
+            && let Some(name) = self.look_action(action, &shown)
+        {
+            picked = Some(name);
+        }
         if let Some(name) = picked {
             // A theme sets the whole look, so the config's own look keys go.
-            if !name.is_empty() {
+            if name.is_empty() {
+                // Custom starts from the look that showed.
+                (
+                    self.edit.bar.background,
+                    self.edit.bar.text,
+                    self.edit.bar.accent,
+                ) = shown;
+            } else {
                 self.edit.bar.background = Background::default();
                 self.edit.bar.text = Text::Auto;
                 self.edit.bar.accent = Accent::Windows;
@@ -709,7 +893,8 @@ impl Settings {
             "A theme sets the background, text and accent: glass is Windows' dark glass, \
              solid is your Windows accent colour, light is white glass and oled is black. \
              Changing anything here switches to Custom, starting from what the theme showed. \
-             Your own themes go in the themes folder next to the config.",
+             Saved looks are theme files in the themes folder next to the config; export one \
+             to share it, and import one someone shared.",
         );
     }
 
@@ -888,6 +1073,33 @@ fn style_name(style: Style) -> &'static str {
         Style::Solid => "Solid colour",
         Style::Gradient => "Gradient",
         Style::Transparent => "Transparent",
+    }
+}
+
+/// A look as a theme file.
+fn look_text((background, text, accent): &(Background, Text, Accent)) -> String {
+    let theme = Theme {
+        background: Some(background.clone()),
+        text: Some(*text),
+        accent: Some(*accent),
+    };
+    let body = serde_yaml_ng::to_string(&theme).unwrap_or_default();
+    format!(
+        "# yaml-language-server: $schema=../theme.schema.json\n# A MenYou look: put it in the themes folder next to config.yaml.\n{body}"
+    )
+}
+
+/// A file name turned into a theme name: letters, numbers, spaces, - and _.
+fn clean_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ' '))
+        .collect();
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() {
+        "imported".into()
+    } else {
+        cleaned.to_owned()
     }
 }
 
