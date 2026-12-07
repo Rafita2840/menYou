@@ -4,6 +4,8 @@ All notable changes to MenYou are listed here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
 ### Added
 
 - Repository setup: community files, issue and pull request templates, CI, and the Cargo workspace skeleton.
@@ -19,7 +21,6 @@ All notable changes to MenYou are listed here. The format follows [Keep a Change
 - Quick terminal: `command:terminal` (and "Quick terminal" in the launcher) brings up the terminal named by `terminal`, Windows Terminal by default.
 - Releases on GitHub and winget (`winget install Rafita2840.MenYou`).
 - Launcher on `Ctrl+Alt+Space` and the start button: installed and Store apps, Windows settings pages, system and MenYou commands, and script commands, with fuzzy matching, the most used first, and "Ask Claude" for anything else. `launcher.hotkey`, `bar.start_button` and global `shortcuts` in the config.
-
 - `bar.minimize_animation: false` ("Minimize animation" in the settings app) turns off Windows' minimize and restore animation while MenYou runs, since Windows plays it towards the centre of the screen.
 - `bar.window_count`: apps with several windows show a stacked plate, like Windows, or a number badge.
 - Settings app: saved looks (save the look as a theme, delete it, import and export `.yaml` looks), import and export of the bar settings, the shortcuts or everything, and a larger window that scrolls sideways instead of cutting rows off.
@@ -29,3 +30,6 @@ All notable changes to MenYou are listed here. The format follows [Keep a Change
 
 - Windows Input Experience and Settings waiting in the background no longer show as apps on the bar.
 - Ctrl+C in the terminal that started a release build now quits MenYou and restores the taskbar, and `--help` / `--quit` print their output there.
+
+[Unreleased]: https://github.com/Rafita2840/menYou/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Rafita2840/menYou/releases/tag/v0.2.0
