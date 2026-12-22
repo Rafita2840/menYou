@@ -7,8 +7,8 @@ use std::time::{Duration, SystemTime};
 
 use eframe::egui::{self, Color32, RichText};
 use menyou_core::config::{
-    Alignment, Config, DEFAULT_HOTKEY, Edge, HEIGHT_RANGE, Section, Shortcut, StartButton,
-    WindowCount,
+    Alignment, Config, DEFAULT_HOTKEY, Edge, HEIGHT_RANGE, MAX_CLIPBOARD_HISTORY, Section,
+    Shortcut, StartButton, WindowCount,
 };
 use menyou_core::hotkey::Hotkey;
 use menyou_core::look::{Accent, Background, Direction, GLASS_OPACITY, Paint, Rgb, Style, Text};
@@ -442,7 +442,11 @@ impl Settings {
     }
 
     fn bar_page(&mut self, ui: &mut egui::Ui) {
-        let bar = &mut self.edit.bar;
+        let Config {
+            bar,
+            start_with_windows,
+            ..
+        } = &mut self.edit;
         ui.heading("Bar");
         ui.add_space(8.0);
         egui::Grid::new("bar")
@@ -500,6 +504,17 @@ impl Settings {
                     "Windows aims it at its own hidden taskbar, so it plays towards the \
                      centre of the screen. Off turns it off while MenYou runs.",
                 );
+                ui.end_row();
+                ui.label("Mouse wheel");
+                ui.checkbox(
+                    &mut bar.scroll_desktops,
+                    "Scroll on the bar to switch virtual desktops",
+                )
+                .on_hover_text("Down for the next desktop, up for the previous one");
+                ui.end_row();
+                ui.label("Startup");
+                ui.checkbox(start_with_windows, "Start MenYou with Windows")
+                    .on_hover_text("Starts MenYou when you sign in, for this Windows user only");
                 ui.end_row();
             });
         ui.add_space(8.0);
@@ -1073,6 +1088,25 @@ impl Settings {
                 if keys != before {
                     set_terminal_keys(config, keys);
                 }
+                ui.end_row();
+                ui.label("Clipboard history");
+                ui.add(
+                    egui::Slider::new(
+                        &mut config.launcher.clipboard_history,
+                        0..=MAX_CLIPBOARD_HISTORY,
+                    )
+                    .suffix(" texts"),
+                )
+                .on_hover_text(
+                    "Copied texts the launcher keeps in memory, never on disk. 0 turns it off.",
+                );
+                ui.end_row();
+                ui.label("File search");
+                ui.checkbox(
+                    &mut config.launcher.file_search,
+                    "Find files and folders in your user folder",
+                )
+                .on_hover_text("Uses the Windows Search index");
                 ui.end_row();
                 ui.label("Quick terminal program");
                 ui.add_sized(

@@ -3,6 +3,11 @@
 //! commands and script commands, ranks what you open most first, and hands
 //! anything else to Claude.
 //!
+//! Phase 4 adds the calculator (a query starting with `=`, or plain maths), files
+//! from the Windows Search index, window actions, the clipboard history and the
+//! script gallery. The last two are modes of the same window: their command opens
+//! the launcher on them, and Escape goes back to the search.
+//!
 //! The window, its query and its results exist only while it is open (D7); closing
 //! it drops them. Icons are kept: once the index is built the worker loads every
 //! entry's icon in the background, so searching shows them at once, and icons for
@@ -14,15 +19,18 @@
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use menyou_core::apps::Pixels;
+use menyou_core::calc;
 use menyou_core::search::{self, Entry, History, Kind};
+use menyou_core::window_action::WindowAction;
 use menyou_launcher::{Places, Ran};
 use menyou_render::{Align, Color, Fill, Renderer, Shape, Surface, Tint};
-use menyou_shell::{clipboard, icons, monitors};
+use menyou_shell::{clipboard, files, icons, monitors, window_ops};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
@@ -33,10 +41,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, PostMessageW, SW_SHOW,
-    SWP_NOACTIVATE, SetForegroundWindow, SetWindowPos, ShowWindow, WA_INACTIVE, WM_ACTIVATE,
-    WM_APP, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, HWND_TOPMOST,
+    PostMessageW, SW_SHOW, SWP_NOACTIVATE, SetForegroundWindow, SetWindowPos, ShowWindow,
+    WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -54,6 +62,16 @@ const REINDEX_AFTER: Duration = Duration::from_secs(30);
 const MAX_QUERY: usize = 200;
 /// Prefix of the launcher's icon bitmaps.
 pub const ICON_PREFIX: &str = "launcher:";
+/// File search starts at this many characters.
+const FILE_QUERY_MIN: usize = 3;
+/// Files shown under the other results.
+const MAX_FILES: u32 = 8;
+/// A copied text longer than this is not kept in the history.
+const MAX_CLIP_BYTES: usize = 1 << 20;
+/// Marks a found folder among its keywords.
+const FOLDER: &str = "folder";
+/// The longest line shown for a copied text.
+const CLIP_LINE: usize = 120;
 
 /// Dark grey over the glass, a little denser than the bar's so text stays readable.
 const TINT: Tint = Tint {
@@ -80,6 +98,11 @@ enum Job {
     Icon(IconJob),
     /// Icons to load when nothing more urgent is waiting.
     Preload(Vec<IconJob>),
+    /// Files whose names match the query; skipped when a newer search was asked.
+    Files {
+        query: String,
+        generation: u64,
+    },
 }
 
 struct IconJob {
@@ -109,11 +132,32 @@ fn icon_of(
         Kind::Script => menyou_launcher::scripts::file_of(&e.id)
             .map(|f| places.scripts.join(f).to_string_lossy().into_owned())?,
         Kind::Ask => claude?.clone(),
-        Kind::Command => return None,
+        Kind::File => {
+            // One icon per kind of file, so searching does not keep a bitmap for
+            // every file ever shown; programs and shortcuts have their own.
+            let ext = Path::new(&e.id)
+                .extension()
+                .map(|x| x.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            let kind = if e.keywords.iter().any(|k| k == FOLDER) {
+                "folder".to_owned()
+            } else {
+                ext
+            };
+            if !matches!(kind.as_str(), "exe" | "lnk" | "ico" | "url" | "appref-ms") {
+                let key = format!("{ICON_PREFIX}{side}:file:{kind}");
+                return Some((key, e.id.clone()));
+            }
+            e.id.clone()
+        }
+        Kind::Command | Kind::Calc | Kind::Clip | Kind::Gallery => return None,
     };
     let key = format!("{ICON_PREFIX}{side}:{}", target.to_lowercase());
     Some((key, target))
 }
+
+/// The latest file search's results, with its generation.
+type FoundFiles = Arc<Mutex<Option<(u64, Vec<Entry>)>>>;
 
 /// Loaded icons by bitmap key; `None` when the shell had none.
 type Icons = Arc<Mutex<Vec<(String, Option<Pixels>)>>>;
@@ -123,6 +167,21 @@ struct Worker {
     jobs: Sender<Job>,
     entries: Arc<Mutex<Option<Vec<Entry>>>>,
     icons: Icons,
+    /// The latest file search asked; older ones are dropped.
+    generation: Arc<AtomicU64>,
+    /// The latest file search's results, with its generation.
+    files: FoundFiles,
+}
+
+/// What the window lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Apps, settings, commands, scripts, the calculator and files.
+    Search,
+    /// Texts copied lately.
+    Clipboard,
+    /// Script commands to install.
+    Gallery,
 }
 
 /// The window while it is open.
@@ -140,6 +199,13 @@ struct Open {
     hover: Option<usize>,
     /// A short note in the search line, such as "Copied".
     notice: Option<&'static str>,
+    mode: Mode,
+    /// Files found for the query, once the worker has them.
+    files: Vec<Entry>,
+    /// The file search the shown files answer.
+    files_for: String,
+    /// The mode and query the results were ranked for.
+    ranked_for: (Mode, String),
 }
 
 struct State {
@@ -156,6 +222,12 @@ struct State {
     asked: HashSet<String>,
     /// Why the launcher's shortcut does not work, shown when the launcher opens.
     hotkey_problem: Option<String>,
+    /// The window you were in when the launcher opened, for window actions and paste.
+    previous: HWND,
+    /// Copied texts, newest first; memory only.
+    clips: VecDeque<String>,
+    clip_limit: usize,
+    file_search: bool,
 }
 
 thread_local! {
@@ -170,7 +242,7 @@ fn with<T>(f: impl FnOnce(&mut State) -> T) -> Option<T> {
 
 /// Sets the launcher up and starts building its index. `index` and `icons` are
 /// posted to `control` when the worker has results.
-pub fn init(control: HWND, index: u32, icons: u32, config: &Path) {
+pub fn init(control: HWND, messages: Messages, config: &Path) {
     let dir = config.parent().unwrap_or(Path::new("."));
     let places = Places {
         config: config.to_path_buf(),
@@ -186,7 +258,7 @@ pub fn init(control: HWND, index: u32, icons: u32, config: &Path) {
         .and_then(|p| std::fs::read_to_string(p).ok())
         .map(|t| History::from_json(&t))
         .unwrap_or_default();
-    let worker = start_worker(control, index, icons);
+    let worker = start_worker(control, messages);
     if let Some(w) = &worker {
         let _ = w.jobs.send(Job::Index(places.scripts.clone()));
     }
@@ -201,7 +273,61 @@ pub fn init(control: HWND, index: u32, icons: u32, config: &Path) {
         open: None,
         asked: HashSet::new(),
         hotkey_problem: None,
+        previous: HWND::default(),
+        clips: VecDeque::new(),
+        clip_limit: 0,
+        file_search: true,
     }));
+}
+
+/// The messages the worker posts to the control window.
+#[derive(Clone, Copy)]
+pub struct Messages {
+    pub index: u32,
+    pub icons: u32,
+    pub files: u32,
+}
+
+/// Applies the launcher's config keys.
+pub fn configure(config: &menyou_core::config::Launcher) {
+    with(|s| {
+        s.clip_limit = config.clipboard_history as usize;
+        s.clips.truncate(s.clip_limit);
+        s.file_search = config.file_search;
+    });
+}
+
+/// Whether the clipboard history is on, so the clipboard is worth watching.
+pub fn wants_clipboard() -> bool {
+    with(|s| s.clip_limit > 0).unwrap_or(false)
+}
+
+/// The clipboard changed: keep its text, newest first, without repeats.
+pub fn on_clipboard(owner: HWND) {
+    if !wants_clipboard() {
+        return;
+    }
+    // Read outside the state: opening the clipboard can wait on its owner.
+    let Some(text) = clipboard::text_for_history(owner) else {
+        return;
+    };
+    if text.trim().is_empty() || text.len() > MAX_CLIP_BYTES {
+        return;
+    }
+    let shown = with(|s| {
+        s.clips.retain(|c| *c != text);
+        s.clips.push_front(text);
+        s.clips.truncate(s.clip_limit);
+        if s.open.as_ref().is_some_and(|o| o.mode == Mode::Clipboard) {
+            rerank(s);
+            true
+        } else {
+            false
+        }
+    });
+    if shown == Some(true) {
+        refresh();
+    }
 }
 
 /// Closes the launcher and stops its worker, before the renderer goes.
@@ -224,8 +350,27 @@ pub fn toggle() {
     if is_open() {
         close();
     } else {
-        show();
+        show(Mode::Search);
     }
+}
+
+/// Opens the launcher on `mode`, or switches the open one to it.
+pub fn open_mode(mode: Mode) {
+    if !is_open() {
+        show(mode);
+        return;
+    }
+    with(|s| set_mode(s, mode));
+    refresh();
+}
+
+fn set_mode(s: &mut State, mode: Mode) {
+    if let Some(open) = s.open.as_mut() {
+        open.mode = mode;
+        open.query.clear();
+        open.notice = None;
+    }
+    rerank(s);
 }
 
 fn now() -> u64 {
@@ -234,8 +379,14 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-fn show() {
+fn show(mode: Mode) {
+    let front = unsafe { GetForegroundWindow() };
     let Some(()) = with(|s| {
+        s.previous = if window_ops::is_target(front) {
+            front
+        } else {
+            HWND::default()
+        };
         if s.indexed.is_some_and(|t| t.elapsed() > REINDEX_AFTER)
             && let Some(w) = &s.worker
         {
@@ -312,6 +463,10 @@ fn show() {
             scroll: 0,
             hover: None,
             notice: None,
+            mode,
+            files: Vec::new(),
+            files_for: String::new(),
+            ranked_for: (mode, String::new()),
         });
         rerank(s);
     });
@@ -420,7 +575,44 @@ pub fn run_shortcut(run: &str) {
     match menyou_launcher::run(run, false, &places) {
         Ran::Quit => quit(),
         Ran::Terminal => crate::app::toggle_terminal(),
-        _ => {}
+        Ran::Clipboard => open_mode(Mode::Clipboard),
+        Ran::Gallery => open_mode(Mode::Gallery),
+        // From a shortcut, the window in front is the one meant.
+        Ran::Window(action) => window_action(unsafe { GetForegroundWindow() }, action),
+        Ran::Done | Ran::Failed => {}
+    }
+}
+
+fn window_action(hwnd: HWND, action: WindowAction) {
+    if let Err(e) = window_ops::act(hwnd, action) {
+        log::info!("window action {action:?}: {e}");
+    }
+}
+
+/// The file search's results arrived.
+pub fn on_files() {
+    let fresh = with(|s| {
+        let found = s.worker.as_ref().and_then(|w| w.files.lock().ok()?.take());
+        let Some((generation, found)) = found else {
+            return false;
+        };
+        let latest = s
+            .worker
+            .as_ref()
+            .is_some_and(|w| w.generation.load(Ordering::Acquire) == generation);
+        let Some(open) = s.open.as_mut() else {
+            return false;
+        };
+        if !latest || open.mode != Mode::Search {
+            return false;
+        }
+        open.files = found;
+        open.files_for = open.query.clone();
+        rerank(s);
+        true
+    });
+    if fresh == Some(true) {
+        refresh();
     }
 }
 
@@ -430,18 +622,137 @@ fn quit() {
     }
 }
 
-/// Ranks the entries for the query again, adding the "Ask Claude" row.
+/// Ranks the entries for the query again, adding the calculator, files and the
+/// "Ask Claude" row. Keeps the selection on the same result when it is still there,
+/// so files arriving late do not move it.
 fn rerank(s: &mut State) {
     let Some(open) = s.open.as_mut() else { return };
-    let ranked = search::rank(&s.entries, &open.query, &s.history, now());
-    open.results = ranked.into_iter().map(|i| s.entries[i].clone()).collect();
-    // The Claude app when it is installed, else claude.ai.
-    let desktop = claude_app(&s.entries).is_some();
-    open.results
-        .extend(menyou_launcher::ask_claude(&open.query, desktop));
-    open.selected = 0;
-    open.scroll = 0;
+    let selected = open.results.get(open.selected).map(|e| e.id.clone());
+    open.results = match open.mode {
+        // Newest first, and found by any of their text.
+        Mode::Clipboard => {
+            let words: Vec<String> = open
+                .query
+                .split_whitespace()
+                .map(str::to_lowercase)
+                .collect();
+            s.clips
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| {
+                    let c = c.to_lowercase();
+                    words.iter().all(|w| c.contains(w.as_str()))
+                })
+                .map(|(i, c)| clip_entry(i, c))
+                .collect()
+        }
+        Mode::Gallery => {
+            let scripts = &s.places.scripts;
+            let gallery = menyou_launcher::gallery::entries(|f| scripts.join(f).exists());
+            filter(gallery, &open.query)
+        }
+        Mode::Search => {
+            if let Some(expression) = open.query.strip_prefix('=') {
+                vec![calc_entry(expression)]
+            } else {
+                let ranked = search::rank(&s.entries, &open.query, &s.history, now());
+                let mut results: Vec<Entry> = Vec::with_capacity(ranked.len() + 10);
+                if calc::looks_like_maths(&open.query) {
+                    results.push(calc_entry(&open.query));
+                }
+                results.extend(ranked.into_iter().map(|i| s.entries[i].clone()));
+                // Files found for an earlier, shorter query still show while typing.
+                let query = open.query.to_lowercase();
+                if query.trim().len() >= FILE_QUERY_MIN {
+                    results.extend(
+                        open.files
+                            .iter()
+                            .filter(|f| {
+                                let name = f.name.to_lowercase();
+                                query.split_whitespace().all(|w| name.contains(w))
+                            })
+                            .cloned(),
+                    );
+                }
+                // The Claude app when it is installed, else claude.ai.
+                let desktop = claude_app(&s.entries).is_some();
+                results.extend(menyou_launcher::ask_claude(&open.query, desktop));
+                results
+            }
+        }
+    };
+    // Same query and mode (files or a copied text arrived): keep the selection.
+    let same = open.ranked_for.0 == open.mode && open.ranked_for.1 == open.query;
+    open.ranked_for = (open.mode, open.query.clone());
+    open.selected = selected
+        .filter(|_| same)
+        .and_then(|id| open.results.iter().position(|e| e.id == id))
+        .unwrap_or(0);
+    open.scroll = open.selected.saturating_sub(ROWS - 1);
     open.hover = None;
+    // Ask for files when the query changed.
+    let query = open.query.trim().to_owned();
+    if open.mode == Mode::Search
+        && s.file_search
+        && query.len() >= FILE_QUERY_MIN
+        && !query.starts_with('=')
+        && query != open.files_for
+        && let Some(worker) = &s.worker
+    {
+        open.files_for = query.clone();
+        let generation = worker.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let _ = worker.jobs.send(Job::Files { query, generation });
+    }
+}
+
+/// `entries` matching `query`, in their own order when the query is empty.
+fn filter(entries: Vec<Entry>, query: &str) -> Vec<Entry> {
+    if query.trim().is_empty() {
+        return entries;
+    }
+    let ranked = search::rank(&entries, query, &History::default(), 0);
+    ranked.into_iter().map(|i| entries[i].clone()).collect()
+}
+
+fn calc_entry(expression: &str) -> Entry {
+    let (id, name) = match calc::eval(expression) {
+        Ok(value) => {
+            let text = calc::format(value);
+            (format!("calc:{text}"), format!("= {text}"))
+        }
+        Err(e) => ("calc:".to_owned(), e.to_string()),
+    };
+    Entry {
+        id,
+        name,
+        detail: expression.trim().to_owned(),
+        keywords: Vec::new(),
+        kind: Kind::Calc,
+    }
+}
+
+fn clip_entry(index: usize, text: &str) -> Entry {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let mut name: String = line.chars().take(CLIP_LINE).collect();
+    if line.chars().count() > CLIP_LINE {
+        name.push('\u{2026}');
+    }
+    let lines = text.lines().count();
+    Entry {
+        id: format!("clip:{index}"),
+        name,
+        detail: if lines > 1 {
+            format!("{lines} lines")
+        } else {
+            String::new()
+        },
+        keywords: Vec::new(),
+        kind: Kind::Clip,
+    }
 }
 
 /// The installed Claude app, whose icon the "Ask Claude" row shows.
@@ -476,12 +787,22 @@ fn hint(s: &State, open: &Open) -> Option<String> {
     if !open.results.is_empty() {
         return None;
     }
-    Some(if let Some(problem) = &s.hotkey_problem {
+    Some(if open.mode == Mode::Clipboard {
+        if s.clip_limit == 0 {
+            "The clipboard history is off (launcher.clipboard_history in the settings)".to_owned()
+        } else if s.clips.is_empty() {
+            "Copy some text and it shows here".to_owned()
+        } else {
+            "No copied text matches".to_owned()
+        }
+    } else if open.mode == Mode::Gallery {
+        "No gallery script matches".to_owned()
+    } else if let Some(problem) = &s.hotkey_problem {
         problem.clone()
     } else if s.entries.is_empty() {
         "Finding your apps\u{2026}".to_owned()
     } else {
-        "Type to search apps, settings, commands and scripts".to_owned()
+        "Type to search apps, files, settings and commands, or = to calculate".to_owned()
     })
 }
 
@@ -560,7 +881,16 @@ fn paint(s: &mut State) {
         let query_size = m.u(18.0);
         let left = m.u(20.0);
         let (query_text, query_color) = if open.query.is_empty() {
-            ("Search apps, settings, commands and scripts", QUIET)
+            (
+                match open.mode {
+                    Mode::Search => "Search apps, files, settings and commands, or = to calculate",
+                    Mode::Clipboard => {
+                        "Search copied text \u{00B7} Enter pastes, Shift+Enter copies"
+                    }
+                    Mode::Gallery => "Script gallery \u{00B7} Enter installs into your scripts",
+                },
+                QUIET,
+            )
         } else {
             (open.query.as_str(), TEXT)
         };
@@ -757,14 +1087,70 @@ fn select(open: &mut Open, delta: isize) {
     }
 }
 
-/// Opens the selected result and closes the launcher.
-fn run_selected(admin: bool) {
-    let Some(Some(entry)) = with(|s| {
+/// Opens the selected result and closes the launcher. `admin` is Ctrl (run as
+/// administrator), `shift` Shift (copy a copied text without pasting it).
+fn run_selected(admin: bool, shift: bool) {
+    let Some(Some((entry, owner, previous))) = with(|s| {
         let open = s.open.as_ref()?;
-        open.results.get(open.selected).cloned()
+        Some((
+            open.results.get(open.selected).cloned()?,
+            open.hwnd,
+            s.previous,
+        ))
     }) else {
         return;
     };
+    match entry.kind {
+        Kind::Calc => {
+            let Some(value) = entry.id.strip_prefix("calc:").filter(|v| !v.is_empty()) else {
+                return;
+            };
+            let copied = clipboard::set_text(owner, value);
+            if copied {
+                close();
+            } else {
+                notice(Some("Could not copy"));
+            }
+            return;
+        }
+        Kind::Clip => {
+            let text = with(|s| {
+                let i: usize = entry.id.strip_prefix("clip:")?.parse().ok()?;
+                s.clips.get(i).cloned()
+            })
+            .flatten();
+            let Some(text) = text else { return };
+            if !clipboard::set_text(owner, &text) {
+                notice(Some("Could not copy"));
+                return;
+            }
+            close();
+            if !shift && !previous.is_invalid() {
+                unsafe {
+                    let _ = SetForegroundWindow(previous);
+                }
+                clipboard::paste();
+            }
+            return;
+        }
+        Kind::Gallery => {
+            install(&entry.id);
+            return;
+        }
+        _ => {}
+    }
+    // Commands that change what the open window lists.
+    match menyou_launcher::commands::parse(&entry.id) {
+        Some(menyou_launcher::commands::Command::Clipboard) => {
+            open_mode(Mode::Clipboard);
+            return;
+        }
+        Some(menyou_launcher::commands::Command::Gallery) => {
+            open_mode(Mode::Gallery);
+            return;
+        }
+        _ => {}
+    }
     close();
     let Some(places) = with(|s| s.places.clone()) else {
         return;
@@ -778,7 +1164,17 @@ fn run_selected(admin: bool) {
     if ran == Ran::Terminal {
         crate::app::toggle_terminal();
     }
-    if matches!(ran, Ran::Done | Ran::Terminal) && entry.kind != Kind::Ask {
+    if let Ran::Window(action) = ran {
+        if previous.is_invalid() {
+            log::info!("window action {action:?}: no window was in front");
+        } else {
+            window_action(previous, action);
+        }
+    }
+    // Files come from a search, not the index, so they are not worth remembering.
+    let remember = matches!(ran, Ran::Done | Ran::Terminal | Ran::Window(_))
+        && !matches!(entry.kind, Kind::Ask | Kind::File);
+    if remember {
         with(|s| {
             s.history.record(&entry.id, now());
             if let Some(path) = &s.history_path
@@ -791,6 +1187,47 @@ fn run_selected(admin: bool) {
             }
         });
     }
+}
+
+/// Shows a short note in the search line.
+fn notice(text: Option<&'static str>) {
+    with(|s| {
+        if let Some(open) = s.open.as_mut() {
+            open.notice = text;
+        }
+    });
+    refresh();
+}
+
+/// Installs a gallery script and says how it went; the launcher stays open.
+fn install(id: &str) {
+    let Some(folder) = with(|s| s.places.scripts.clone()) else {
+        return;
+    };
+    let note = match menyou_launcher::gallery::install(id, &folder) {
+        Ok(menyou_launcher::gallery::Installed::New) => {
+            log::info!("installed {id}");
+            // Rebuilt now, so the new script is found at once.
+            with(|s| {
+                if let Some(w) = &s.worker {
+                    let _ = w.jobs.send(Job::Index(s.places.scripts.clone()));
+                }
+            });
+            "Installed. Search for it by name"
+        }
+        Ok(menyou_launcher::gallery::Installed::AlreadyThere) => "It is in your scripts already",
+        Err(e) => {
+            log::warn!("could not install {id}: {e}");
+            "Could not install it"
+        }
+    };
+    with(|s| {
+        rerank(s);
+        if let Some(open) = s.open.as_mut() {
+            open.notice = Some(note);
+        }
+    });
+    refresh();
 }
 
 fn row_at(y: i32) -> Option<usize> {
@@ -898,7 +1335,12 @@ pub unsafe extern "system" fn proc(
                     let cleared = with(|s| {
                         let open = s.open.as_mut()?;
                         if open.query.is_empty() {
-                            return Some(false);
+                            if open.mode == Mode::Search {
+                                return Some(false);
+                            }
+                            // Back from the clipboard or the gallery to the search.
+                            set_mode(s, Mode::Search);
+                            return Some(true);
                         }
                         open.query.clear();
                         rerank(s);
@@ -910,7 +1352,7 @@ pub unsafe extern "system" fn proc(
                         _ => close(),
                     }
                 }
-                k if k == VK_RETURN.0 => run_selected(ctrl),
+                k if k == VK_RETURN.0 => run_selected(ctrl, shift),
                 k if k == VK_DOWN.0 => moved(1),
                 k if k == VK_UP.0 => moved(-1),
                 k if k == VK_NEXT.0 => moved(ROWS as isize),
@@ -953,7 +1395,7 @@ pub unsafe extern "system" fn proc(
                         open.selected = row;
                     }
                 });
-                run_selected(key_down(VK_CONTROL.0));
+                run_selected(key_down(VK_CONTROL.0), key_down(VK_SHIFT.0));
             }
             LRESULT(0)
         }
@@ -970,21 +1412,31 @@ pub unsafe extern "system" fn proc(
     }
 }
 
-fn start_worker(control: HWND, index: u32, icon_message: u32) -> Option<Worker> {
+fn start_worker(control: HWND, messages: Messages) -> Option<Worker> {
     let (jobs, rx) = mpsc::channel();
     let entries = Arc::new(Mutex::new(None));
     let icons = Arc::new(Mutex::new(Vec::new()));
-    let (out_entries, out_icons) = (entries.clone(), icons.clone());
+    let generation = Arc::new(AtomicU64::new(0));
+    let files = Arc::new(Mutex::new(None));
+    let out = Out {
+        entries: entries.clone(),
+        icons: icons.clone(),
+        generation: generation.clone(),
+        files: files.clone(),
+    };
     let raw = control.0 as isize;
     let spawned = std::thread::Builder::new()
         .name("launcher".into())
-        .stack_size(256 * 1024)
-        .spawn(move || work(&rx, &out_entries, &out_icons, raw, index, icon_message));
+        // WinRT's file search needs more than the icons did.
+        .stack_size(1024 * 1024)
+        .spawn(move || work(&rx, &out, raw, messages));
     match spawned {
         Ok(_) => Some(Worker {
             jobs,
             entries,
             icons,
+            generation,
+            files,
         }),
         Err(e) => {
             log::error!("could not start the launcher thread: {e}");
@@ -993,15 +1445,23 @@ fn start_worker(control: HWND, index: u32, icon_message: u32) -> Option<Worker> 
     }
 }
 
-/// The launcher's worker: builds the index and loads icons, one job at a time.
-fn work(
-    jobs: &Receiver<Job>,
-    entries: &Mutex<Option<Vec<Entry>>>,
-    icons: &Mutex<Vec<(String, Option<Pixels>)>>,
-    control: isize,
-    index: u32,
-    icon_message: u32,
-) {
+/// Where the worker leaves what it made.
+struct Out {
+    entries: Arc<Mutex<Option<Vec<Entry>>>>,
+    icons: Icons,
+    generation: Arc<AtomicU64>,
+    files: FoundFiles,
+}
+
+/// The launcher's worker: builds the index, loads icons and finds files, one job
+/// at a time.
+fn work(jobs: &Receiver<Job>, out: &Out, control: isize, messages: Messages) {
+    let Out {
+        entries,
+        icons,
+        generation: latest,
+        files,
+    } = out;
     // SAFETY: COM for the shell on this thread, left when it ends.
     let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
     let post = |message: u32| {
@@ -1035,7 +1495,43 @@ fn work(
                 if let Ok(mut slot) = entries.lock() {
                     *slot = Some(found);
                 }
-                post(index);
+                post(messages.index);
+            }
+            Job::Files { query, generation } => {
+                if latest.load(Ordering::Acquire) != generation {
+                    continue;
+                }
+                let found = match files::search(&query, MAX_FILES) {
+                    Ok(found) => found,
+                    Err(e) => {
+                        log::debug!("file search for {query:?} failed: {e}");
+                        Vec::new()
+                    }
+                };
+                let found = found
+                    .into_iter()
+                    .map(|f| {
+                        let folder = Path::new(&f.path)
+                            .parent()
+                            .map(|p| p.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        Entry {
+                            id: f.path,
+                            name: f.name,
+                            detail: folder,
+                            keywords: if f.folder {
+                                vec![FOLDER.to_owned()]
+                            } else {
+                                Vec::new()
+                            },
+                            kind: Kind::File,
+                        }
+                    })
+                    .collect();
+                if let Ok(mut slot) = files.lock() {
+                    *slot = Some((generation, found));
+                }
+                post(messages.files);
             }
             Job::Preload(icons) => {
                 preload.extend(icons.into_iter().filter(|i| !done.contains(&i.key)));
@@ -1050,7 +1546,7 @@ fn work(
                 if let Ok(mut done) = icons.lock() {
                     done.push((key, pixels));
                 }
-                post(icon_message);
+                post(messages.icons);
             }
         }
     }

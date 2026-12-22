@@ -9,6 +9,8 @@ use windows::Win32::System::Power::SetSuspendState;
 use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::UI::Shell::SHEmptyRecycleBinW;
 
+use menyou_core::window_action::WindowAction;
+
 use crate::commands::{self, Command};
 use crate::{is_uri, scripts};
 
@@ -29,6 +31,12 @@ pub enum Ran {
     Quit,
     /// `command:terminal`: the app brings up its quick terminal.
     Terminal,
+    /// `command:clipboard`: the app opens the launcher on the clipboard history.
+    Clipboard,
+    /// `command:gallery`: the app opens the launcher on the script gallery.
+    Gallery,
+    /// `command:window-…`: the app does this to the window you were in.
+    Window(WindowAction),
 }
 
 /// Opens `id`: an AppUserModelID or path, a URI, `command:<name>` or
@@ -40,6 +48,9 @@ pub fn run(id: &str, admin: bool, places: &Places) -> Ran {
         match commands::parse(id) {
             Some(Command::Quit) => return Ran::Quit,
             Some(Command::Terminal) => return Ran::Terminal,
+            Some(Command::Clipboard) => return Ran::Clipboard,
+            Some(Command::Gallery) => return Ran::Gallery,
+            Some(Command::Window(action)) => return Ran::Window(action),
             Some(command) => command_run(command, places),
             None => Err(format!("there is no {id}")),
         }
@@ -130,7 +141,11 @@ fn command_run(command: Command, places: &Places) -> Result<(), String> {
             )
         }
         Command::Settings => open_settings(&places.config),
-        Command::Quit | Command::Terminal => Ok(()),
+        Command::Quit
+        | Command::Terminal
+        | Command::Clipboard
+        | Command::Gallery
+        | Command::Window(_) => Ok(()),
     }
 }
 
