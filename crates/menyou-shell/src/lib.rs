@@ -21,6 +21,8 @@ pub mod launch;
 #[cfg(windows)]
 pub mod monitors;
 #[cfg(windows)]
+pub mod startup;
+#[cfg(windows)]
 pub mod taskbar;
 #[cfg(windows)]
 pub mod thumbnail;

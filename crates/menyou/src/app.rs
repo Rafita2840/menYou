@@ -43,8 +43,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP,
     WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_LBUTTONDBLCLK,
     WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL, WM_POWERBROADCAST,
-    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER, WNDCLASSW,
+    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
@@ -204,6 +204,19 @@ fn apply_animation() {
 }
 
 /// Gives Windows' minimize animation back as it was before MenYou changed it.
+/// Keeps Windows' startup entry in step with `start_with_windows`. `explicit` is a
+/// change made while MenYou runs, as opposed to the config read at start.
+fn apply_startup(on: bool, explicit: bool) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    match menyou_shell::startup::set(on, &exe, explicit) {
+        Ok(()) if explicit => log::info!("start with Windows {}", if on { "on" } else { "off" }),
+        Ok(()) => {}
+        Err(e) => log::warn!("could not change starting with Windows: {e}"),
+    }
+}
+
 fn restore_animation() {
     if let Some(before) = ANIMATION_BEFORE.take()
         && !animation::restore(before)
@@ -337,6 +350,7 @@ pub fn run(config_path: PathBuf) -> i32 {
     crate::launcher::init(control, WM_LAUNCHER_INDEX, WM_LAUNCHER_ICONS, &config_path);
     register_hotkeys();
 
+    apply_startup(CONFIG.with_borrow(|c| c.start_with_windows), false);
     taskbar::hide();
     apply_animation();
     build_bars(instance);
@@ -375,6 +389,11 @@ pub fn run(config_path: PathBuf) -> i32 {
         let _ = TerminateProcess(GetCurrentProcess(), 0);
     }
     0
+}
+
+/// Whether a MenYou is running in this session.
+pub fn is_running() -> bool {
+    unsafe { FindWindowW(CONTROL_CLASS, None) }.is_ok_and(|h| !h.is_invalid())
 }
 
 /// `menyou --quit`: asks the running MenYou to quit, as the bar's menu does.
@@ -919,12 +938,27 @@ unsafe extern "system" fn control_proc(
             rebuild_if_monitors_changed();
             LRESULT(0)
         }
+        // Give the taskbar back as soon as Windows asks, while Explorer is still
+        // fully there: by `WM_ENDSESSION` it may have saved its settings already, and
+        // the next sign-in would start with auto-hide on.
+        WM_QUERYENDSESSION => {
+            log::info!("session may end; giving the taskbar back");
+            restore_animation();
+            taskbar::restore();
+            LRESULT(1)
+        }
         WM_ENDSESSION => {
             if wparam.0 != 0 {
                 log::info!("session ending");
-                restore_animation();
                 destroy_bars();
-                taskbar::restore();
+                if taskbar::left_hidden() {
+                    taskbar::restore();
+                }
+            } else {
+                // Shutdown cancelled: MenYou keeps running, so hide it again.
+                log::info!("session goes on; hiding the taskbar again");
+                taskbar::hide();
+                apply_animation();
             }
             LRESULT(0)
         }
@@ -960,6 +994,9 @@ fn apply_config(new: Config) {
     CONFIG.set(new.clone());
     if old.bar.minimize_animation != new.bar.minimize_animation {
         apply_animation();
+    }
+    if old.start_with_windows != new.start_with_windows {
+        apply_startup(new.start_with_windows, true);
     }
     if old.pinned != new.pinned {
         APPS.with_borrow_mut(|apps| {
