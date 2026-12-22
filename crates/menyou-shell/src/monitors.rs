@@ -15,6 +15,8 @@ pub struct Monitor {
     pub handle: HMONITOR,
     /// The whole monitor, in physical pixels.
     pub rect: RECT,
+    /// The part app bars (MenYou's own included) leave to windows.
+    pub work: RECT,
     /// Effective DPI; 96 is 100% scaling.
     pub dpi: u32,
 }
@@ -81,6 +83,7 @@ unsafe extern "system" fn collect(handle: HMONITOR, _: HDC, _: *mut RECT, data: 
         list.push(Monitor {
             handle,
             rect: info.rcMonitor,
+            work: info.rcWork,
             dpi,
         });
     }

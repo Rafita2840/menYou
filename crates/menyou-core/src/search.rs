@@ -14,6 +14,14 @@ pub enum Kind {
     Script,
     /// "Ask Claude": hands the query to Claude, below the results.
     Ask,
+    /// The calculator's result.
+    Calc,
+    /// A text in the clipboard history.
+    Clip,
+    /// A file or folder from the Windows Search index.
+    File,
+    /// A script in the gallery, to install.
+    Gallery,
 }
 
 impl Kind {
@@ -25,6 +33,10 @@ impl Kind {
             Kind::Command => "Command",
             Kind::Script => "Script",
             Kind::Ask => "Claude",
+            Kind::Calc => "Copy",
+            Kind::Clip => "Paste",
+            Kind::File => "File",
+            Kind::Gallery => "Install",
         }
     }
 
@@ -34,7 +46,8 @@ impl Kind {
         match self {
             Kind::App => 30,
             Kind::Command | Kind::Script => 20,
-            Kind::Setting | Kind::Ask => 0,
+            Kind::Setting | Kind::Ask | Kind::Calc | Kind::Clip | Kind::Gallery => 0,
+            Kind::File => -10,
         }
     }
 }

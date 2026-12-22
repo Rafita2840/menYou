@@ -6,6 +6,7 @@
 //! and tested on any OS; finding apps and running things is Windows-only.
 
 pub mod commands;
+pub mod gallery;
 pub mod scripts;
 pub mod settings;
 

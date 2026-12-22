@@ -18,7 +18,7 @@ use menyou_shell::appbar::{self, Edge};
 use menyou_shell::apps as shell_apps;
 use menyou_shell::monitors::{self, Monitor};
 use menyou_shell::tray::{self, Press};
-use menyou_shell::{animation, clock, launch, taskbar};
+use menyou_shell::{animation, clock, desktops, launch, taskbar};
 use windows::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM,
 };
@@ -41,10 +41,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SW_SHOWNA,
     SWP_NOACTIVATE, SetCoalescableTimer, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
     TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP,
-    WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_LBUTTONDBLCLK,
-    WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NULL, WM_POWERBROADCAST,
-    WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_CLIPBOARDUPDATE, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION,
+    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NULL, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SETTINGCHANGE,
+    WM_TIMECHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
@@ -75,6 +76,8 @@ const WM_ICONS: u32 = WM_APP + 5;
 const WM_LAUNCHER_INDEX: u32 = WM_APP + 6;
 /// The launcher's worker loaded icons.
 const WM_LAUNCHER_ICONS: u32 = WM_APP + 7;
+/// The launcher's worker found files.
+const WM_LAUNCHER_FILES: u32 = WM_APP + 8;
 /// `RegisterHotKey` ids: the launcher's, and the first of the `shortcuts`.
 const HOTKEY_LAUNCHER: i32 = 1;
 const HOTKEY_SHORTCUTS: i32 = 100;
@@ -118,6 +121,8 @@ static CONTROL_RAW: AtomicIsize = AtomicIsize::new(0);
 static PENDING_CONFIG: Mutex<Option<Config>> = Mutex::new(None);
 
 thread_local! {
+    /// Scrolling over the bars not yet turned into desktop switches.
+    static WHEEL: Cell<menyou_core::wheel::Wheel> = Cell::new(Default::default());
     static CONFIG: RefCell<Config> = RefCell::new(Config::default());
     static CONFIG_PATH: RefCell<PathBuf> = const { RefCell::new(PathBuf::new()) };
     static CONTROL: Cell<HWND> = Cell::new(HWND::default());
@@ -204,6 +209,23 @@ fn apply_animation() {
 }
 
 /// Gives Windows' minimize animation back as it was before MenYou changed it.
+/// Gives the launcher its keys, and watches the clipboard only while its history
+/// is on.
+fn apply_launcher_config() {
+    let launcher = CONFIG.with_borrow(|c| c.launcher.clone());
+    let was = crate::launcher::wants_clipboard();
+    crate::launcher::configure(&launcher);
+    let wants = crate::launcher::wants_clipboard();
+    let control = CONTROL.get();
+    if wants && !was {
+        if !menyou_shell::clipboard::listen(control) {
+            log::warn!("could not watch the clipboard; its history stays empty");
+        }
+    } else if was && !wants {
+        menyou_shell::clipboard::stop_listening(control);
+    }
+}
+
 /// Keeps Windows' startup entry in step with `start_with_windows`. `explicit` is a
 /// change made while MenYou runs, as opposed to the config read at start.
 fn apply_startup(on: bool, explicit: bool) {
@@ -347,7 +369,16 @@ pub fn run(config_path: PathBuf) -> i32 {
     SHELL_MESSAGE.set(watch.shell_message());
     WATCH.set(Some(watch));
     tick_clock();
-    crate::launcher::init(control, WM_LAUNCHER_INDEX, WM_LAUNCHER_ICONS, &config_path);
+    crate::launcher::init(
+        control,
+        crate::launcher::Messages {
+            index: WM_LAUNCHER_INDEX,
+            icons: WM_LAUNCHER_ICONS,
+            files: WM_LAUNCHER_FILES,
+        },
+        &config_path,
+    );
+    apply_launcher_config();
     register_hotkeys();
 
     apply_startup(CONFIG.with_borrow(|c| c.start_with_windows), false);
@@ -851,6 +882,14 @@ unsafe extern "system" fn control_proc(
             crate::launcher::on_icons();
             LRESULT(0)
         }
+        WM_LAUNCHER_FILES => {
+            crate::launcher::on_files();
+            LRESULT(0)
+        }
+        WM_CLIPBOARDUPDATE => {
+            crate::launcher::on_clipboard(hwnd);
+            LRESULT(0)
+        }
         WM_ICONS => {
             let loaded = APPS
                 .with_borrow_mut(|apps| apps.as_mut().map(Apps::take_loaded).unwrap_or_default());
@@ -1009,6 +1048,9 @@ fn apply_config(new: Config) {
     if old.launcher != new.launcher || old.shortcuts != new.shortcuts {
         register_hotkeys();
     }
+    if old.launcher != new.launcher {
+        apply_launcher_config();
+    }
     // The background and text colours change in place; the rest reshapes the bars.
     let shape = |c: &Config| {
         let mut bar = c.bar.clone();
@@ -1043,6 +1085,39 @@ fn item_at(hwnd: HWND, x: i32) -> Option<Item> {
         menyou_core::layout::hit(&bar.placed.borrow(), x)
     })
     .flatten()
+}
+
+/// The wheel over a bar switches virtual desktops (`bar.scroll_desktops`), except
+/// over the tray, whose icons may want it.
+fn scroll_desktops(hwnd: HWND, lparam: LPARAM, delta: i32) {
+    if !CONFIG.with_borrow(|c| c.bar.scroll_desktops) {
+        return;
+    }
+    // The wheel's position is on the screen, not in the window.
+    let mut point = windows::Win32::Foundation::POINT {
+        x: (lparam.0 & 0xFFFF) as u16 as i16 as i32,
+        y: ((lparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32,
+    };
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut point);
+    }
+    if matches!(item_at(hwnd, point.x), Some(Item::Tray(_))) {
+        return;
+    }
+    let mut wheel = WHEEL.get();
+    let steps = wheel.add(delta);
+    WHEEL.set(wheel);
+    let direction = if steps > 0 {
+        desktops::Direction::Next
+    } else {
+        desktops::Direction::Previous
+    };
+    for _ in 0..steps.unsigned_abs().min(4) {
+        if !desktops::switch(direction) {
+            log::warn!("could not switch virtual desktops");
+            break;
+        }
+    }
 }
 
 unsafe extern "system" fn bar_proc(
@@ -1084,6 +1159,13 @@ unsafe extern "system" fn bar_proc(
             if changed == Some(true) {
                 hover_changed(hwnd, item);
             }
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+            let delta = i32::from(((wparam.0 >> 16) & 0xFFFF) as u16 as i16);
+            // The horizontal wheel is positive to the right, the next desktop.
+            let delta = if msg == WM_MOUSEHWHEEL { -delta } else { delta };
+            scroll_desktops(hwnd, lparam, delta);
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
