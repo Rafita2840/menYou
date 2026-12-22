@@ -4,6 +4,20 @@ All notable changes to MenYou are listed here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+### Added
+
+- Start with Windows (`start_with_windows`, "Start MenYou with Windows" in the settings app).
+- Calculator in the launcher: type `=` first, or plain maths; Enter copies the result.
+- File and folder search in the launcher through the Windows Search index (`launcher.file_search`).
+- Clipboard history in the launcher, memory only, skipping text password managers mark as private (`launcher.clipboard_history`, `command:clipboard`).
+- Window actions: maximize, minimize, restore, close, keep on top, halves, thirds, center, almost maximize, next monitor (`command:window-…`).
+- Scroll on the bar to switch virtual desktops (`bar.scroll_desktops`).
+- Script command gallery: ready-made scripts that install from the launcher (`command:gallery`).
+
+### Fixed
+
+- The Windows taskbar could come back with auto-hide turned on after a shutdown or restart with MenYou running. MenYou now gives the setting back as soon as Windows asks to end the session, keeps the saved setting until it is really back, and leaves a one-time restore for the next sign-in in case the shutdown outruns it.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added

@@ -18,8 +18,9 @@ The name plays on *menu*, with the **U** standing for **you**: every part of the
 ## What it will do
 
 - **Replace the Windows taskbar** on every monitor: pinned and running apps, a start button, a clock and a tray. Position, size, alignment, items, order and look all come from one config file, with a settings app on top.
-- **A launcher on a hotkey**: search apps, Store apps, Windows settings and system commands, with fuzzy matching. Bind any action to a shortcut.
-- **Script commands**: drop a script in a folder and it becomes a launcher command, in any language.
+- **A launcher on a hotkey**: search apps, Store apps, files, Windows settings and system commands, with fuzzy matching. Type `=` for a calculator, open your clipboard history, snap and move windows. Bind any action to a shortcut.
+- **Script commands**: drop a script in a folder and it becomes a launcher command, in any language, or install a ready-made one from the gallery.
+- **Scroll on the bar** to switch virtual desktops, and **start with Windows** if you like.
 - **Stay out of the way**: under 30 MB of memory and under 0.1% CPU when idle, measured on every change.
 - **Pair with [nutch](https://github.com/fmgoliveira/nutch)**: nutch owns the top of the screen, MenYou the bottom, and they look and talk like one shell.
 
@@ -99,7 +100,7 @@ It lets MenYou settle, samples it for 60 s and prints the table under [Resource 
 | 1. A bar you can live with | Pinned and running apps, start button, clock, tray, config with live reload, installer | Used as the only taskbar for a week |
 | 2. Launcher (v0.1) | App, Store app, settings and command search, global shortcuts, script commands | Under 30 MB and 0.1% CPU idle |
 | 3. Polish | Settings app, hover previews and window picker, animations from MenYou's buttons, bar backgrounds and themes, quick terminal, winget | v0.3 under 30 MB idle (nutch work comes later) |
-| 4. Power features | File search, clipboard history, calculator, window actions, plugins | v1.0 |
+| 4. Power features | File search, clipboard history, calculator, window actions, scroll to switch desktops, start with Windows, script gallery (plugins: D14, open) | v1.0 |
 
 ## Docs
 

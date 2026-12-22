@@ -36,3 +36,13 @@ Each task has a spec here and a GitHub issue (linked in the table). Specs say wh
 | [T30](https://github.com/Rafita2840/menYou/issues/45) | Quick terminal | 3 | launcher | [T21](https://github.com/Rafita2840/menYou/issues/32) |
 | [T31](https://github.com/Rafita2840/menYou/issues/46) | Publish on winget | 3 | infra | T23–T30 |
 | [T32](https://github.com/Rafita2840/menYou/issues/47) | Phase 3 gate: v0.3 under 30 MB idle | 3 | infra | T23–T31 |
+| [T33](https://github.com/Rafita2840/menYou/issues/54) | Start with Windows | 4 | config | — |
+| [T34](https://github.com/Rafita2840/menYou/issues/55) | Taskbar comes back with auto-hide on after a shutdown (bug) | 4 | bar | [T03](https://github.com/Rafita2840/menYou/issues/5) |
+| [T35](https://github.com/Rafita2840/menYou/issues/56) | Calculator in the launcher | 4 | launcher | [T16](https://github.com/Rafita2840/menYou/issues/27) |
+| [T36](https://github.com/Rafita2840/menYou/issues/57) | File search in the launcher | 4 | launcher | [T16](https://github.com/Rafita2840/menYou/issues/27) |
+| [T37](https://github.com/Rafita2840/menYou/issues/58) | Clipboard history | 4 | launcher | [T16](https://github.com/Rafita2840/menYou/issues/27) |
+| [T38](https://github.com/Rafita2840/menYou/issues/59) | Window actions | 4 | launcher | [T19](https://github.com/Rafita2840/menYou/issues/30) |
+| [T39](https://github.com/Rafita2840/menYou/issues/60) | Scroll on the bar to switch virtual desktops | 4 | bar | [T09](https://github.com/Rafita2840/menYou/issues/18) |
+| [T40](https://github.com/Rafita2840/menYou/issues/61) | Script command gallery | 4 | extensions | [T20](https://github.com/Rafita2840/menYou/issues/31) |
+| [T41](https://github.com/Rafita2840/menYou/issues/62) | Decide on WASM plugins (D14) | 4 | extensions | — |
+| [T42](https://github.com/Rafita2840/menYou/issues/63) | Phase 4 gate: under 30 MB idle | 4 | infra | T33–T40 |
