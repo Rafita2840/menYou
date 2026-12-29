@@ -45,6 +45,13 @@ nutch ◄──► nutch link: hook client (port 18923) and \\.\pipe\menyou
 | Script commands | The `scripts` folder next to the config, read with the index; `ShellExecuteEx` (PowerShell with `-File`, `cmd /k` for terminal mode) | D9 |
 | System commands | `LockWorkStation`, `SetSuspendState`, `shutdown.exe`, `SHEmptyRecycleBinW` | |
 | Settings search | `ms-settings:` URIs | Static list with search keywords |
+| Start with Windows | `HKCU\...\CurrentVersion\Run\MenYou`, kept in step with `start_with_windows` at start and on change | Clears Task Manager's "Disabled" (`StartupApproved\Run`) only when the key is switched on while MenYou runs |
+| Calculator | `menyou_core::calc`, a small recursive-descent parser | No Windows API; evaluated on every keystroke |
+| File search | WinRT `StorageFolder::CreateItemQueryWithOptions` on the user folder, `IndexerOption::OnlyUseIndexerAndOptimizeForIndexedProperties`, AQS `System.FileName:~="…"` per word | On the `launcher` thread, from 3 characters; only the latest search runs. One icon per file type. Nothing kept once the launcher closes |
+| Clipboard history | `AddClipboardFormatListener` on the control window (`WM_CLIPBOARDUPDATE`), only while `launcher.clipboard_history > 0` | Memory only. Skips `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`, and `CanIncludeInClipboardHistory` = 0. Paste: `SetForegroundWindow` on the window you were in, then Ctrl+V through `SendInput` |
+| Window actions | `ShowWindow`, `SetWindowPos`, `DWMWA_EXTENDED_FRAME_BOUNDS` for the visible frame, the monitor's work area | On the window in front when the launcher opened, or when a shortcut fires; never on MenYou's own windows, the desktop or taskbars |
+| Switch virtual desktops | Ctrl+Win+Left/Right through `SendInput` on `WM_MOUSEWHEEL` / `WM_MOUSEHWHEEL` over a bar | No public API exists; the internal one breaks between builds. Wheel amounts add up to whole notches (touchpads) |
+| Script gallery | Scripts in the repository's `gallery` folder, built in with `include_str!` | Installing copies one into the scripts folder (UTF-8 with BOM for PowerShell 5) |
 
 ## Drawing (D5)
 
@@ -59,12 +66,13 @@ Hiding Explorer's taskbar is the riskiest thing MenYou does, so every way out re
 | How MenYou stops | Who restores the taskbar |
 |---|---|
 | Quit from the bar's menu, `menyou --quit`, Ctrl+C | MenYou, on `WM_CLOSE` |
-| Sign out or shut down | MenYou, on `WM_ENDSESSION` |
+| Sign out or shut down | MenYou, on `WM_QUERYENDSESSION`, while Explorer is still fully there (hidden again on `WM_ENDSESSION` if the shutdown is cancelled) |
+| Shut down faster than MenYou could restore | `menyou --logon-restore`, a one-shot `RunOnce` entry written while the taskbar is hidden and removed when it is back. Windows runs it at the next sign-in; it does nothing when MenYou starts with Windows anyway, which keeps the saved setting |
 | Panic | The panic hook, before the process ends |
 | Killed (Task Manager, crash in a dependency) | The watchdog: a second `menyou.exe --watchdog <pid>` that waits on MenYou's process handle. It is started with Explorer as its parent (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`), because Task Manager's "End task" ends a whole app group, children included |
 | Anything else | `menyou --restore-taskbar`, or restarting Explorer |
 
-`menyou_shell::taskbar::hide` first writes `%LOCALAPPDATA%\menyou\taskbar-hidden` with the user's own auto-hide setting; whoever restores reads it, puts the setting back, shows every `Shell_TrayWnd` / `Shell_SecondaryTrayWnd` and deletes the file. The file's presence is what tells the watchdog MenYou died without restoring. While hidden, a `SetWinEventHook(EVENT_OBJECT_SHOW)` on Explorer's process hides the taskbar again when Explorer shows it (no timer), and the `TaskbarCreated` broadcast re-hides it and re-registers the app bars after Explorer restarts.
+`menyou_shell::taskbar::hide` first writes `%LOCALAPPDATA%\menyou\taskbar-hidden` with the user's own auto-hide setting; whoever restores reads it, puts the setting back (also in Explorer's saved `StuckRects3`, in case Explorer is already saving for a shutdown), shows every `Shell_TrayWnd` / `Shell_SecondaryTrayWnd` and deletes the file. The file is deleted only when Explorer's taskbar was there to restore: deleting it while Explorer is gone (a shutdown, where the watchdog can outlive Explorer) made the next start save "auto-hide on" as the user's own setting. The file's presence is what tells the watchdog MenYou died without restoring. While hidden, a `SetWinEventHook(EVENT_OBJECT_SHOW)` on Explorer's process hides the taskbar again when Explorer shows it (no timer), and the `TaskbarCreated` broadcast re-hides it and re-registers the app bars after Explorer restarts.
 
 ## Budgets
 

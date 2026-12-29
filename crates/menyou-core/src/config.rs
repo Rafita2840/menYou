@@ -33,6 +33,10 @@ pub struct Config {
     /// Terminal when installed, else PowerShell. `command:terminal` brings it up.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub terminal: String,
+    /// Start MenYou when you sign in to Windows. MenYou keeps Windows' own startup
+    /// entry in step with this key.
+    #[serde(skip_serializing_if = "is_false")]
+    pub start_with_windows: bool,
 }
 
 /// The launcher: a search window for apps, settings pages, commands and scripts.
@@ -41,15 +45,29 @@ pub struct Config {
 pub struct Launcher {
     /// The shortcut that opens and closes the launcher, such as `ctrl+alt+space`.
     pub hotkey: String,
+    /// How many copied texts the launcher's clipboard history keeps, newest first;
+    /// `0` turns it off. Kept in memory only, never written to disk.
+    #[schemars(range(max = 200))]
+    pub clipboard_history: u32,
+    /// Whether the launcher also finds files and folders in your user folder, through
+    /// the Windows Search index.
+    pub file_search: bool,
 }
 
 impl Default for Launcher {
     fn default() -> Self {
         Self {
             hotkey: DEFAULT_HOTKEY.to_owned(),
+            clipboard_history: DEFAULT_CLIPBOARD_HISTORY,
+            file_search: true,
         }
     }
 }
+
+/// Copied texts kept when the config names no number.
+pub const DEFAULT_CLIPBOARD_HISTORY: u32 = 25;
+/// The most copied texts the clipboard history keeps.
+pub const MAX_CLIPBOARD_HISTORY: u32 = 200;
 
 /// The launcher's shortcut when the config names none.
 pub const DEFAULT_HOTKEY: &str = "ctrl+alt+space";
@@ -98,6 +116,10 @@ pub struct Bar {
     /// How a button shows that its app has several windows: stack, number or off.
     #[serde(skip_serializing_if = "is_default")]
     pub window_count: WindowCount,
+    /// Whether scrolling the mouse wheel over the bar switches virtual desktops:
+    /// down or right for the next one, up or left for the previous one.
+    #[serde(skip_serializing_if = "is_true")]
+    pub scroll_desktops: bool,
 }
 
 impl Default for Bar {
@@ -112,12 +134,17 @@ impl Default for Bar {
             accent: Accent::Windows,
             minimize_animation: true,
             window_count: WindowCount::Stack,
+            scroll_desktops: true,
         }
     }
 }
 
 fn is_true(value: &bool) -> bool {
     *value
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {
@@ -334,6 +361,12 @@ impl Config {
                 "bar.background.opacity is {opacity}; it must be between 0 and 1"
             )));
         }
+        if self.launcher.clipboard_history > MAX_CLIPBOARD_HISTORY {
+            return Err(ConfigError(format!(
+                "launcher.clipboard_history is {}; it must be at most {MAX_CLIPBOARD_HISTORY}",
+                self.launcher.clipboard_history
+            )));
+        }
         let launcher = Hotkey::parse(&self.launcher.hotkey)
             .map_err(|e| ConfigError(format!("launcher.hotkey: {e}")))?;
         let mut taken = vec![launcher];
@@ -444,6 +477,26 @@ mod tests {
     fn error_names_the_line() {
         let error = Config::from_yaml("bar:\n  height: 48\n  position: sideways\n").unwrap_err();
         assert!(error.to_string().contains("line 3"), "{error}");
+    }
+
+    #[test]
+    fn phase4_keys() {
+        let config = Config::from_yaml(
+            "start_with_windows: true\nbar:\n  scroll_desktops: false\nlauncher:\n  clipboard_history: 0\n  file_search: false\n",
+        )
+        .unwrap();
+        assert!(config.start_with_windows);
+        assert!(!config.bar.scroll_desktops);
+        assert_eq!(config.launcher.clipboard_history, 0);
+        assert!(!config.launcher.file_search);
+        let defaults = Config::default();
+        assert!(!defaults.start_with_windows);
+        assert!(defaults.bar.scroll_desktops);
+        assert_eq!(
+            defaults.launcher.clipboard_history,
+            DEFAULT_CLIPBOARD_HISTORY
+        );
+        assert!(Config::from_yaml("launcher:\n  clipboard_history: 500\n").is_err());
     }
 
     #[test]

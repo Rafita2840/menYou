@@ -58,12 +58,41 @@ fn run(args: args::Args) -> i32 {
             0
         }
         Command::Quit => app::quit_running(),
+        Command::LogonRestore => {
+            logger::init("menyou");
+            logon_restore();
+            0
+        }
         Command::Watchdog(pid) => {
             logger::init("watchdog");
             watchdog::run(pid)
         }
         Command::Help | Command::Version | Command::PrintSchema => 0,
     }
+}
+
+/// Run once by Windows at sign-in while a hidden taskbar was never given back,
+/// usually because Windows shut down before MenYou could restore it.
+#[cfg(windows)]
+fn logon_restore() {
+    use menyou_shell::{startup, taskbar};
+    if !taskbar::left_hidden() {
+        return;
+    }
+    if app::is_running() || startup::enabled() {
+        // MenYou keeps the saved setting and gives it back when it quits.
+        log::info!("--logon-restore: MenYou is starting, it keeps the taskbar's saved setting");
+        return;
+    }
+    // Windows runs this as Explorer starts; give the taskbar a moment to appear.
+    for _ in 0..60 {
+        if taskbar::explorer_ready() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    log::warn!("the last session ended before MenYou gave the taskbar back; restoring it");
+    taskbar::restore();
 }
 
 #[cfg(not(windows))]

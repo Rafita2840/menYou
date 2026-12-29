@@ -4,11 +4,20 @@
 //! the watchdog after a kill, or `menyou --restore-taskbar`) reads it to put back the
 //! user's own auto-hide setting, then deletes it. A restore without the file still
 //! shows the taskbar, so a stuck user always gets it back.
+//!
+//! The file is only deleted once the setting is really back: at shutdown Explorer can
+//! be gone before MenYou or its watchdog restore, and deleting it then would make the
+//! next start save "auto-hide on" as the user's own setting. While the taskbar is
+//! hidden a one-shot `RunOnce` entry ([`crate::startup`]) also waits for the next
+//! sign-in, so a shutdown that outruns MenYou is put right then.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
 use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::System::Registry::{
+    HKEY_CURRENT_USER, REG_BINARY, RRF_RT_REG_BINARY, RegGetValueW, RegSetKeyValueW,
+};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Shell::{ABM_GETSTATE, ABM_SETSTATE, APPBARDATA, SHAppBarMessage};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -16,7 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowThreadProcessId, IsWindowVisible, OBJID_WINDOW, SW_HIDE, SW_SHOWNA, ShowWindow,
     WINEVENT_OUTOFCONTEXT,
 };
-use windows::core::{BOOL, w};
+use windows::core::{BOOL, PCWSTR, w};
 
 /// `ABS_AUTOHIDE` in the shell's app bar state.
 const ABS_AUTOHIDE: isize = 0x1;
@@ -28,6 +37,11 @@ fn primary() -> Option<HWND> {
     unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }
         .ok()
         .filter(|h| !h.is_invalid())
+}
+
+/// Whether Explorer's taskbar exists yet.
+pub fn explorer_ready() -> bool {
+    primary().is_some()
 }
 
 /// The main taskbar and the one on every other monitor.
@@ -118,6 +132,7 @@ pub fn hide() {
             log::error!("could not write {}: {e}", path.display());
         }
     }
+    crate::startup::arm_logon_restore();
     set_state(tray, ABS_AUTOHIDE | ABS_ALWAYSONTOP);
     let bars = all_taskbars();
     for &bar in &bars {
@@ -132,28 +147,37 @@ pub fn hide() {
 }
 
 /// Puts the taskbar back as the user had it and forgets the saved state.
-/// Safe to call more than once and from any process.
-pub fn restore() {
+/// Safe to call more than once and from any process. Returns whether Explorer's
+/// taskbar was there to restore; when it was not, the saved state is kept for the
+/// next try (the next start of MenYou, or the restore at the next sign-in).
+pub fn restore() -> bool {
     HIDING.set(false);
     unhook_all();
     TASKBARS.take();
-    let saved = state_file().and_then(|path| {
-        let text = std::fs::read_to_string(&path).ok()?;
-        let _ = std::fs::remove_file(&path);
+    let path = state_file();
+    let saved = path.as_ref().and_then(|path| {
+        let text = std::fs::read_to_string(path).ok()?;
         text.trim().strip_prefix("state=")?.parse::<isize>().ok()
     });
     let Some(tray) = primary() else {
-        log::warn!("no taskbar to restore; Explorer will show it when it starts");
-        return;
+        log::warn!("no taskbar to restore; the saved state is kept for the next try");
+        return false;
     };
     if let Some(state) = saved {
         set_state(tray, state);
+        // Explorer saves this itself; written too in case it is already saving its
+        // settings for a shutdown and misses the change.
+        save_auto_hide(state & ABS_AUTOHIDE != 0);
     }
     for bar in all_taskbars() {
         unsafe {
             let _ = ShowWindow(bar, SW_SHOWNA);
         }
     }
+    if let Some(path) = &path {
+        let _ = std::fs::remove_file(path);
+    }
+    crate::startup::disarm_logon_restore();
     log::info!(
         "taskbar restored ({})",
         match saved {
@@ -162,6 +186,47 @@ pub fn restore() {
             None => "no saved state",
         }
     );
+    true
+}
+
+/// Where Explorer keeps the taskbar's settings between sign-ins; bit 0 of byte 8
+/// is auto-hide.
+const STUCK_RECTS: PCWSTR =
+    w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StuckRects3");
+
+fn save_auto_hide(on: bool) {
+    let mut data = [0u8; 256];
+    let mut size = data.len() as u32;
+    // SAFETY: `data` is as large as `size` says, and outlives both calls.
+    unsafe {
+        if RegGetValueW(
+            HKEY_CURRENT_USER,
+            STUCK_RECTS,
+            w!("Settings"),
+            RRF_RT_REG_BINARY,
+            None,
+            Some(data.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+        .is_err()
+            || size < 9
+        {
+            return;
+        }
+        let byte = if on { data[8] | 1 } else { data[8] & !1 };
+        if byte == data[8] {
+            return;
+        }
+        data[8] = byte;
+        let _ = RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            STUCK_RECTS,
+            w!("Settings"),
+            REG_BINARY.0,
+            Some(data.as_ptr().cast()),
+            size,
+        );
+    }
 }
 
 /// Whether a previous run hid the taskbar and did not restore it.

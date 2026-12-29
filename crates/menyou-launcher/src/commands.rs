@@ -1,6 +1,7 @@
 //! System commands and MenYou's own, written `command:<name>` (T19).
 
 use menyou_core::search::{Entry, Kind};
+use menyou_core::window_action::{ACTIONS, WindowAction};
 
 /// A command the launcher can run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +22,12 @@ pub enum Command {
     Terminal,
     /// Quits MenYou; the Windows taskbar comes back.
     Quit,
+    /// Opens the launcher on the clipboard history.
+    Clipboard,
+    /// Opens the gallery of ready-made script commands.
+    Gallery,
+    /// Does something to the window you were in (`command:window-<name>`).
+    Window(WindowAction),
 }
 
 /// Name in `command:<name>`, the command, what is shown, and other words.
@@ -65,12 +72,27 @@ const COMMANDS: &[(&str, Command, &str, &str)] = &[
         "Quick terminal",
         "quick terminal console shell command prompt cmd powershell",
     ),
+    (
+        "clipboard",
+        Command::Clipboard,
+        "Clipboard history",
+        "clipboard history copied paste copy",
+    ),
+    (
+        "gallery",
+        Command::Gallery,
+        "Script command gallery",
+        "menyou scripts extensions gallery store plugins install more",
+    ),
     ("quit", Command::Quit, "Quit MenYou", "menyou exit close"),
 ];
 
 /// The command a `command:<name>` id names.
 pub fn parse(id: &str) -> Option<Command> {
     let name = id.strip_prefix("command:")?.trim();
+    if let Some(action) = WindowAction::parse(name) {
+        return Some(Command::Window(action));
+    }
     COMMANDS
         .iter()
         .find(|(n, ..)| n.eq_ignore_ascii_case(name))
@@ -88,6 +110,13 @@ pub fn entries() -> Vec<Entry> {
             keywords: keywords.split_whitespace().map(str::to_owned).collect(),
             kind: Kind::Command,
         })
+        .chain(ACTIONS.iter().map(|&(name, _, title, keywords)| Entry {
+            id: format!("command:window-{name}"),
+            name: title.to_owned(),
+            detail: String::new(),
+            keywords: keywords.split_whitespace().map(str::to_owned).collect(),
+            kind: Kind::Command,
+        }))
         .collect()
 }
 
@@ -103,6 +132,10 @@ mod tests {
         assert_eq!(parse("command:Lock"), Some(Command::Lock));
         assert_eq!(parse("command:nope"), None);
         assert_eq!(parse("lock"), None);
+        assert_eq!(
+            parse("command:window-left"),
+            Some(Command::Window(WindowAction::LeftHalf))
+        );
     }
 
     #[test]

@@ -15,14 +15,22 @@ pub mod clipboard;
 #[cfg(windows)]
 pub mod clock;
 #[cfg(windows)]
+pub mod desktops;
+#[cfg(windows)]
+pub mod files;
+#[cfg(windows)]
 pub mod icons;
 #[cfg(windows)]
 pub mod launch;
 #[cfg(windows)]
 pub mod monitors;
 #[cfg(windows)]
+pub mod startup;
+#[cfg(windows)]
 pub mod taskbar;
 #[cfg(windows)]
 pub mod thumbnail;
 #[cfg(windows)]
 pub mod tray;
+#[cfg(windows)]
+pub mod window_ops;

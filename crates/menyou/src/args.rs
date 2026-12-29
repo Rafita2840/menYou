@@ -15,6 +15,9 @@ pub enum Command {
     PrintSchema,
     /// Internal: wait for MenYou with this process id to end, then restore the taskbar if needed.
     Watchdog(u32),
+    /// Internal, run once by Windows at sign-in: give the taskbar back if the last
+    /// session ended before MenYou could, unless MenYou is about to start anyway.
+    LogonRestore,
     Help,
     Version,
 }
@@ -54,6 +57,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Args, String> {
             "--restore-taskbar" => Command::RestoreTaskbar,
             "--quit" => Command::Quit,
             "--print-schema" => Command::PrintSchema,
+            "--logon-restore" => Command::LogonRestore,
             "--help" | "-h" | "/?" => Command::Help,
             "--version" | "-V" => Command::Version,
             "--watchdog" => {
@@ -97,6 +101,7 @@ mod tests {
         assert_eq!(command(&["--restore-taskbar"]), Ok(Command::RestoreTaskbar));
         assert_eq!(command(&["--quit"]), Ok(Command::Quit));
         assert_eq!(command(&["--print-schema"]), Ok(Command::PrintSchema));
+        assert_eq!(command(&["--logon-restore"]), Ok(Command::LogonRestore));
         assert_eq!(
             command(&["--watchdog", "1234"]),
             Ok(Command::Watchdog(1234))
